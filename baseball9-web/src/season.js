@@ -117,6 +117,7 @@ function createService(seed) {
     let teams;
     let devReport = null, carry = null;
     if (keep && S) {
+      autoContracts();                               // 남은 계약 협상은 자동 처리
       if (S.draft) { while (S.draft.pick < S.draft.order.length * S.draft.rounds && S.draft.pool.length && myTeam().roster.length < ROSTER_MAX) draftPick({ auto: true }); }
       devReport = ageAndDevelop();             // 나이 +1, 어린 선수 성장 / 노장 하락
       carry = { voices: S.voices || [], trades: S.trades || [] };
@@ -141,10 +142,12 @@ function createService(seed) {
       stats: {}, tp: keep && S ? S.tp : 10, recent: [], news: [], done: false, champion: null,
       allStar: { day: length >= 18 ? Math.floor(length / 2) : -1, done: false, result: null },
       intl: S && S.intl || null, voices: carry ? carry.voices : [], trades: carry ? carry.trades : [],
-      draft: null, devReport, offers: [], offerDay: 0, articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [],
+      draft: null, devReport, offers: [], offerDay: 0, funds: keep && S ? S.funds : 0, talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [],
     };
     prevLeader = null;
+    teams.forEach(t => t.roster.forEach(ensurePay));
     if (!keep) {
+      S.funds = Math.max(30000, Math.round(payroll(myTeam()) * 0.5));          // 시작 구단 자금
       teams.forEach(t => t.roster.forEach(p => { p.ageSet = false; delete p.morale; initAge(p); p.ageSet = true; }));
       myTeam().roster.forEach(joinMyTeam);
       const cap = [...myTeam().roster].sort((a, b) => b.ovr - a.ovr)[0];
@@ -374,6 +377,8 @@ function createService(seed) {
       S.done = true;
       S.champion = standings()[0].name;
       pushArticle({ tag: '시즌', title: `${shortTeam(S.champion)}, ${S.year} 시즌 우승`, sub: `${S.length}경기 대장정 마무리`, body: `${josa(S.champion, '이', '가')} ${S.year} 시즌 정상에 올랐다. 우리 팀 ${myTeam().name}은(는) ${standings().find(r => r.user).rank}위로 시즌을 마쳤다.` });
+      settleFinance();                       // 수입·연봉 정산
+      openContracts();                       // 계약이 끝나는 선수와 재계약 협상
       openDraft();                           // 시즌이 끝나면 신인 드래프트 개막
     }
     dirty = true;
@@ -435,7 +440,8 @@ function createService(seed) {
       myStrength: teamStrength(myTeam()),
       standings: standings(), recent: S.recent.slice(-5).reverse(), news: S.news,
       offerCount: (S.offers || []).length,
-      latestNews: (S.articles || []).slice(0, 3),
+      latestNews: (S.articles || []).slice(0, 3), finance: financeView(), talkCount: (S.talks || []).length,
+      ticker: (S.articles || []).slice(0, 8).map(a => a.title), myRecord: (() => { const r = standings().find(x => x.user); return r ? { rank: r.rank, w: r.w, l: r.l, pct: r.pct } : null; })(),
       voices: (S.voices || []).slice(-4).reverse(), draftOpen: !!S.draft && S.draft.pick < S.draft.order.length * S.draft.rounds,
       devReport: S.devReport || null,
     };
@@ -447,7 +453,7 @@ function createService(seed) {
     const m = myTeam();
     return {
       teamName: m.name, record: { wins: m.w, losses: m.l },
-      roster: m.roster.map(p => { joinMyTeam(p); const row = p.isPitcher ? pitRow(p) : batRow(p); return { ...p.toDict(), trainCost: trainCost(p), mood: moodOf(p.morale), stat: row || null, season: statLine(p) }; }),
+      roster: m.roster.map(p => { joinMyTeam(p); const row = p.isPitcher ? pitRow(p) : batRow(p); return { ...p.toDict(), trainCost: trainCost(p), mood: moodOf(p.morale), stat: row || null, season: statLine(p), level: levelOf(p), salaryText: money((ensurePay(p), p.salary)) }; }),
       recent: S.recent.slice(-5), opponents: [], difficulties: Object.entries(DIFFICULTY).map(([id, v]) => ({ id, label: v[1] })),
       tp: S.tp,
     };
@@ -516,7 +522,7 @@ function createService(seed) {
 
   // ── 요청 처리 ──
   // 올스타·국가대표 경기도 일반 경기처럼 라인업·선발을 직접 정할 수 있게: 화면용 선수 행 / 선택한 id 로 구성
-  const setupRows = ps => ps.map(p => ({ ...p.toDict(), mood: p.morale === undefined ? '' : moodOf(p.morale), stat: (p.isPitcher ? pitRow(p) : batRow(p)) || null, season: statLine(p) }));
+  const setupRows = ps => ps.map(p => ({ ...p.toDict(), level: levelOf(p), salaryText: money((ensurePay(p), p.salary)), mood: p.morale === undefined ? '' : moodOf(p.morale), stat: (p.isPitcher ? pitRow(p) : batRow(p)) || null, season: statLine(p) }));
   const cleanPositions = pos => { const o = {}; if (pos && typeof pos === 'object') Object.keys(pos).forEach(id => { if (POS_SLOTS.includes(pos[id])) o[id] = pos[id]; }); return o; };
   function lineupFrom(team, body) {
     let lineup = null;
@@ -1034,11 +1040,120 @@ function createService(seed) {
     return [200, { retired: p.name }];
   }
 
+  // ── 구단 경영: 연봉·계약·자금 (단위: 만원) ──
+  const salaryFor = p => {                                   // 시장 연봉: 능력치가 오를수록 가파르게, 어린 선수는 싸고 노장은 조금 깎임
+    let v = 3000 * Math.pow(1.105, p.ovr - 50);
+    if (p.age <= 24) v *= 0.75; else if (p.age >= 35) v *= 0.85;
+    return Math.max(2000, Math.round(v / 100) * 100);
+  };
+  const bonusFor = salary => Math.round(salary * 0.5 / 100) * 100;      // 영입금액(계약금) = 연봉의 50%
+  const yearsFor = p => p.age <= 26 ? 3 : p.age <= 31 ? 2 : 1;
+  const levelOf = p => Math.max(1, Math.min(10, Math.round((p.ovr - 40) / 6)));      // 레벨 1~10 (능력치 기준)
+  const money = x => { x = Math.round(x); return x >= 10000 ? `${Math.floor(x / 10000)}억${x % 10000 ? ' ' + (x % 10000).toLocaleString() + '만' : ''}원` : `${x.toLocaleString()}만원`; };
+  function ensurePay(p) {
+    if (p.salary) return;
+    p.salary = salaryFor(p);
+    let h = 0; for (const c of String(p.id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    p.contract = 1 + h % 3;
+  }
+  const payroll = t => t.roster.reduce((a, p) => { ensurePay(p); return a + p.salary; }, 0);
+  function financeView() {
+    const me = myTeam(), pay = payroll(me), avg = S.teams.reduce((a, t) => a + teamStrength(t), 0) / S.teams.length;
+    const pct = clamp(0.5 + (teamStrength(me) - avg) / 50, 0.3, 0.7);                       // 전력 기준 기대 승률
+    const expected = Math.round(pay * (0.6 + 0.8 * pct) + 50000);                            // 시즌 기대수익
+    const reserve = S.funds + expected - pay;                                                 // 예비자금
+    return { funds: S.funds, payroll: pay, expected, nextCost: pay, reserve, safe: clamp(reserve / Math.max(1, pay * 0.5), 0, 1), last: S.finance || null,
+      text: { funds: money(S.funds), payroll: money(pay), expected: money(expected), reserve: money(reserve) } };
+  }
+  function settleFinance() {                    // 시즌이 끝나면 수입·연봉 정산
+    const me = myTeam(), pay = payroll(me), games = Math.max(1, me.w + me.l), pct = me.w / games;
+    const champ = S.champion === me.name;
+    const revenue = Math.round(pay * (0.6 + 0.8 * pct) * (champ ? 1.1 : 1) + 50000), net = revenue - pay;
+    S.funds += net;
+    S.finance = { year: S.year, revenue, payroll: pay, net, funds: S.funds, champ };
+    pushArticle({ tag: '경영', title: `${shortTeam(me.name)}, ${S.year} 시즌 재정 결산 ${net >= 0 ? '흑자' : '적자'}`, sub: `수입 ${money(revenue)} · 연봉 ${money(pay)} · ${net >= 0 ? '+' : ''}${money(net)}`,
+      body: `${me.name}${hasBatchim(me.name) ? '은' : '는'} ${S.year} 시즌 수입 ${money(revenue)}, 선수단 연봉 ${money(pay)}으로 ${money(Math.abs(net))} ${net >= 0 ? '흑자' : '적자'}를 기록했다. 구단 자금은 ${money(S.funds)}.` });
+  }
+  // 계약 만료: 시즌이 끝나면 계약이 끝나는 선수는 한마디로 요구 조건을 말함 (수락 / 깎아 보기 / 결별). AI 구단은 자동 재계약
+  const talkQuote = (p, ask, years) => {
+    const m = p.morale === undefined ? 60 : p.morale;
+    if (m >= 65) return `${myTeam().name}에 남고 싶습니다. 연봉 ${money(ask)}에 ${years}년 계약을 원합니다.`;
+    if (m >= 45) return `제 가치는 ${money(ask)}이라고 생각합니다. ${years}년 계약하죠.`;
+    return `솔직히 다른 팀 제안도 있습니다. ${money(ask)}은 주셔야겠습니다.`;
+  };
+  function openContracts() {
+    S.talks = [];
+    S.teams.forEach(t => t.roster.forEach(p => {
+      ensurePay(p);
+      if ((p.contract || 1) > 1) return;
+      if (t.user) { const ask = salaryFor(p), years = yearsFor(p); S.talks.push({ id: p.id, name: p.name, pos: p.pos, age: p.age, ovr: p.ovr, level: levelOf(p), old: p.salary, ask, years, bonus: bonusFor(ask), quote: talkQuote(p, ask, years), haggled: false }); }
+      else { p.salary = salaryFor(p); p.contract = yearsFor(p); p.renewed = true; }
+    }));
+    if (S.talks.length) { const q = S.talks[0]; voice(myTeam().roster.find(x => x.id === q.id), q.quote, 'neutral'); }
+  }
+  function contractAct(body) {
+    const t = (S.talks || []).find(x => x.id === body.id), m = myTeam(), p = m.roster.find(x => x.id === body.id);
+    if (!t || !p) return [404, { error: '진행 중인 계약 협상이 없습니다.' }];
+    if (body.action === 'leave') { S.talks = S.talks.filter(x => x !== t); m.roster = m.roster.filter(x => x !== p); delete S.players[p.id]; pushArticle({ tag: '계약', title: `${p.name}, ${shortTeam(m.name)}와 결별`, sub: `${p.pos} · 계약 만료`, body: `${m.name}${hasBatchim(m.name) ? '은' : '는'} ${p.name} 선수와 재계약하지 않기로 했다.` }); dirty = true; return [200, { left: p.name, talks: S.talks }]; }
+    let ask = t.ask;
+    if (body.action === 'haggle') {
+      if (t.haggled) return [409, { error: '이미 한 번 깎아 봤습니다. 수락하거나 결별하세요.' }];
+      t.haggled = true;
+      const win = standings().find(r => r.user), pct = win ? win.pct : 0.5;
+      const chance = clamp(0.35 + ((p.morale === undefined ? 60 : p.morale) - 60) / 100 + (pct - 0.5) * 0.6, 0.1, 0.85);
+      if (rng.random() < chance) { ask = Math.round(t.ask * 0.85 / 100) * 100; t.ask = ask; t.bonus = bonusFor(ask); t.quote = `알겠습니다. ${money(ask)}에 ${t.years}년, 하겠습니다.`; voice(p, t.quote, 'happy'); dirty = true; return [200, { haggle: 'ok', talk: t, talks: S.talks }]; }
+      p.morale = Math.max(0, (p.morale === undefined ? 60 : p.morale) - 8); t.ask = Math.round(t.ask * 1.05 / 100) * 100; t.bonus = bonusFor(t.ask); t.quote = `그렇게는 어렵습니다. 오히려 ${money(t.ask)}은 받아야겠습니다.`; voice(p, t.quote, 'angry'); dirty = true;
+      return [200, { haggle: 'fail', talk: t, talks: S.talks }];
+    }
+    if (S.funds < t.bonus) return [409, { error: `구단 자금이 모자랍니다 (계약금 ${money(t.bonus)} 필요, 보유 ${money(S.funds)}).` }];
+    S.funds -= t.bonus; p.salary = t.ask; p.contract = t.years; p.renewed = true;
+    S.talks = S.talks.filter(x => x !== t);
+    voice(p, `${t.years}년 동안 열심히 뛰겠습니다. 감사합니다!`, 'happy');
+    dirty = true;
+    return [200, { signed: p.name, talks: S.talks, funds: S.funds }];
+  }
+  function autoContracts() {                     // 다음 시즌이 시작될 때 남아 있는 협상은 자동 처리 (자금이 되면 요구대로 재계약, 아니면 결별)
+    [...(S.talks || [])].forEach(t => { const r = contractAct({ id: t.id, action: S.funds >= t.bonus ? 'accept' : 'leave' }); });
+    S.talks = [];
+  }
+  // 스카우트: 의뢰비를 내면 조건에 맞는 선수를 발굴해 줌 (역대 선수와 연도별 선수까지)
+  const SCOUTS = { normal: { name: '노멀 스카우터', lo: 1, hi: 9, fee: 10000, n: 3, freeEvery: 6 }, veteran: { name: '베테랑 스카우터', lo: 5, hi: 10, fee: 30000, n: 4 }, special: { name: '스페셜 스카우터', lo: 6, hi: 10, fee: 60000, n: 8 } };
+  function foundPlayers() { return (S.found || []).map(f => f.year ? seasonVersion(DB_BY_ID.get(f.baseId), f.year, f.ovr, f.team) : DB_BY_ID.get(f.baseId)).filter(Boolean); }
+  function scoutHire(body) {
+    const cfg = SCOUTS[body.kind];
+    if (!cfg) return [404, { error: '그런 스카우터는 없습니다.' }];
+    S.scout = S.scout || { nextFree: 0 };
+    const free = cfg.freeEvery && S.day >= S.scout.nextFree;
+    if (!free && S.funds < cfg.fee) return [409, { error: `구단 자금이 모자랍니다 (의뢰비 ${money(cfg.fee)} 필요).` }];
+    const owned = new Set(); S.teams.forEach(t => t.roster.forEach(p => owned.add(pk(p))));
+    const have = new Set((S.found || []).map(f => f.baseId + '@' + (f.year || 0)));
+    const out = [];
+    for (let tries = 0; out.length < cfg.n && tries < 600; tries++) {
+      const base = DB[rng.randrange(DB.length)];
+      if (owned.has(pk(base)) || !base.birthYear && false) continue;
+      let entry = null;
+      const sea = SEASONS[base.id];
+      if (sea && rng.random() < 0.45) {                       // 같은 선수의 특정 시즌 버전 ("09 양현종")
+        const [y, t, o] = sea[rng.randrange(sea.length)];
+        if (levelOf({ ovr: o }) >= cfg.lo && levelOf({ ovr: o }) <= cfg.hi) entry = { baseId: base.id, year: y, ovr: o, team: SEASON_TEAMS[t] };
+      } else if (levelOf(base) >= cfg.lo && levelOf(base) <= cfg.hi) entry = { baseId: base.id };
+      if (!entry || have.has(entry.baseId + '@' + (entry.year || 0))) continue;
+      have.add(entry.baseId + '@' + (entry.year || 0)); out.push(entry);
+    }
+    if (free) S.scout.nextFree = S.day + cfg.freeEvery; else S.funds -= cfg.fee;
+    S.found = [...out, ...(S.found || [])].slice(0, 24);
+    dirty = true;
+    return [200, { found: out.length, free: !!free, fee: free ? 0 : cfg.fee, funds: S.funds, scouts: scoutInfo() }];
+  }
+  const scoutInfo = () => Object.entries(SCOUTS).map(([id, c]) => ({ id, name: c.name, range: `레벨 ${c.lo}~${c.hi}`, fee: c.fee, feeText: money(c.fee), n: c.n,
+    free: !!(c.freeEvery && S.day >= ((S.scout || {}).nextFree || 0)), freeIn: c.freeEvery ? Math.max(0, ((S.scout || {}).nextFree || 0) - S.day) : null }));
+
   function ageAndDevelop() {
     const report = [];
     S.teams.forEach(t => t.roster.forEach(p => {
       if (t.user) joinMyTeam(p);
       p.age++;
+      if (p.renewed) delete p.renewed; else p.contract = Math.max(1, (p.contract || 1) - 1);          // 계약 기간 1년 소진 (이번 비시즌에 재계약한 선수는 새 계약 그대로)
       const before = p.ovr;
       if (p.age <= 26 && p.ovr < p.potential) p.ovr = Math.min(p.potential, p.ovr + 1 + rng.randrange(3));
       else if (p.age >= 32) p.ovr = Math.max(40, p.ovr - (1 + rng.randrange(2) + Math.floor((p.age - 32) / 3)));
@@ -1097,7 +1212,7 @@ function createService(seed) {
     });
     r.get.forEach(p => { joinMyTeam(p); p.morale = 65; voice(p, say(0, '새 팀에서 최선을 다하겠습니다!', '불러 주셔서 감사합니다. 바로 보여드릴게요.'), 'happy'); });
     S.trades = (S.trades || []).concat([{ day: S.day, team: t.name, give: r.give.map(p => p.name), get: r.get.map(p => p.name) }]).slice(-20);
-    r.get.forEach(p => { p.farm = false; }); r.give.forEach(p => { p.farm = false; });
+    r.get.forEach(p => { p.farm = false; ensurePay(p); }); r.give.forEach(p => { p.farm = false; ensurePay(p); });
     manageFarm(myTeam()); manageFarm(t);
     pushArticle({ tag: '트레이드', title: `${shortTeam(myTeam().name)}·${shortTeam(t.name)} 트레이드 단행`, sub: `${r.give.map(p => p.name).join(', ')} ↔ ${r.get.map(p => p.name).join(', ')}`, body: `${myTeam().name}${hasBatchim(myTeam().name) ? '이' : '가'} ${t.name}와 선수를 맞바꿨다. ${r.give.map(p => p.name).join(', ')} 선수를 보내고 ${r.get.map(p => p.name).join(', ')} 선수를 받았다.` });
     dirty = true;
@@ -1242,6 +1357,7 @@ function createService(seed) {
     const D = S.draft, row = D.pool.splice(poolIdx, 1)[0], t = team(teamId);
     const p = row[9] ? seasonVersion(DB_BY_ID.get(row[8]), row[9], row[5], row[10]) : DB_BY_ID.get(row[0]);
     p.setFatigue(0); initAge(p); p.farm = true;                    // 드래프트 신인은 2군에서 시작
+    p.salary = Math.max(2000, Math.round(salaryFor(p) * 0.6 / 100) * 100); p.contract = 3; p.renewed = true;       // 신인 계약: 연봉은 시장가의 60%, 3년
     t.roster.push(p);
     S.players[p.id] = p;
     if (!t.user && t.roster.length > ROSTER_MAX) {             // AI 구단은 넘치면 가장 약한 노장 정리
@@ -1325,54 +1441,66 @@ function createService(seed) {
   const trainCost = p => (p.age <= 24 ? 2 : 3);       // 어린 선수는 빨리 큼
 
   // ── 영입 / 방출 ──
-  const signCost = p => Math.max(2, Math.round((p.ovr - 60) * 0.8));
   function ownerOf(id) {
     const base = DB_BY_ID.get(id) || S.players[id];
     const key = base ? pk(base) : id;
     const t = S.teams.find(x => x.roster.some(p => p.id === id || pk(p) === key));
     return t ? t.name : null;
   }
+  // FA 마켓: 기본은 어느 구단에도 없는 현역 선수(FA). '역대 선수 포함'을 켜면 모든 시대 선수. 스카우트가 발굴한 선수는 맨 위
   function scoutSearch(body) {
     const q = String(body.q || '').trim().toLowerCase();
     const league = body.league || '';
     const pos = body.pos || '';
+    const all = !!body.all;
+    const recent = p => p.last >= (S.mode === 'year' ? S.year - 3 : LEAGUES[p.league].last - 2);
+    const match = p => {
+      if (league && p.league !== league) return false;
+      if (pos === 'P' ? !p.isPitcher : pos === 'H' ? p.isPitcher : pos && p.pos !== pos) return false;
+      if (q && !p.name.toLowerCase().includes(q) && !(p.en || (DB_BY_ID.get(String(p.id).split('@')[0]) || {}).en || '').toLowerCase().includes(q)) return false;
+      return true;
+    };
     const res = [];
+    const foundList = foundPlayers().filter(match);
     for (const base of DB) {
       const p = S.players[base.id] || base;      // 팀에 있는 선수는 현재(훈련 반영) 상태로
-      if (league && p.league !== league) continue;
-      if (pos === 'P' ? !p.isPitcher : pos === 'H' ? p.isPitcher : pos && p.pos !== pos) continue;
-      if (q && !p.name.toLowerCase().includes(q) && !(p.en || (DB_BY_ID.get(String(p.id).split('@')[0]) || {}).en || '').toLowerCase().includes(q)) continue;
+      if (!match(p)) continue;
+      if (!all && (ownerOf(p.id) || !recent(p))) continue;          // FA 마켓: 소속 없는 현역만
       res.push(p);
     }
     res.sort((a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
-    const total = res.length;
+    const total = res.length + foundList.length;
+    const row = (p, scouted) => { const ask = p.salary && ownerOf(p.id) ? p.salary : salaryFor(p); return {
+      id: p.id, name: p.name, pos: p.pos, league: p.league, ovr: p.ovr, potential: p.potential, age: p.age, level: levelOf(p),
+      team: p.team, first: p.first, last: p.last, owner: ownerOf(p.id), country: p.country, scouted: !!scouted,
+      salary: ask, bonus: bonusFor(ask), years: yearsFor(p), cost: bonusFor(ask),
+      sub: p.sub || null, ownerMine: ownerOf(p.id) === myTeam().name, stat: (p.isPitcher ? pitRow(p) : batRow(p)) || null, season: statLine(p) }; };
     return [200, {
-      total, tp: S.tp, rosterSize: myTeam().roster.length, rosterMax: ROSTER_MAX,
-      results: res.slice(0, Math.min(60, Number(body.limit) || 40)).map(p => ({
-        id: p.id, name: p.name, pos: p.pos, league: p.league, ovr: p.ovr, potential: p.potential,
-        team: p.team, first: p.first, last: p.last, owner: ownerOf(p.id), cost: signCost(p), country: p.country,
-        sub: p.sub || null, ownerMine: ownerOf(p.id) === myTeam().name,
-      })),
+      total, funds: S.funds, fundsText: money(S.funds), rosterSize: myTeam().roster.length, rosterMax: ROSTER_MAX, all,
+      results: foundList.map(p => row(p, true)).concat(res.slice(0, Math.min(60, Number(body.limit) || 40)).map(p => row(p, false))),
     }];
   }
   function sign(body) {
-    const base = DB_BY_ID.get(body.id);
+    const found = (S.found || []).find(f => (f.year ? `${f.baseId}@${f.year}` : f.baseId) === body.id);
+    const base = found ? (found.year ? seasonVersion(DB_BY_ID.get(found.baseId), found.year, found.ovr, found.team) : DB_BY_ID.get(found.baseId)) : DB_BY_ID.get(body.id);
     if (!base) return [404, { error: '선수를 찾을 수 없습니다.' }];
     const owner = ownerOf(base.id);
     if (owner === myTeam().name) return [409, { error: `${base.name} 선수는 이미 우리 팀입니다.` }];
     if (owner) return [409, { error: `${base.name} 선수는 ${owner} 소속이라 데려올 수 없습니다.` }];
-    const cost = signCost(base);
-    if (S.tp < cost) return [409, { error: `훈련 포인트가 부족합니다 (${cost} 필요, 보유 ${S.tp}).` }];
-    if (myTeam().roster.length >= ROSTER_MAX) return [409, { error: `로스터가 가득 찼습니다 (${ROSTER_MAX}명). 훈련 탭에서 선수를 방출하세요.` }];
-    S.tp -= cost;
+    const ask = salaryFor(base), bonus = bonusFor(ask);
+    if (S.funds < bonus) return [409, { error: `구단 자금이 모자랍니다 (영입금액 ${money(bonus)} 필요, 보유 ${money(S.funds)}).` }];
+    if (myTeam().roster.length >= ROSTER_MAX) return [409, { error: `로스터가 가득 찼습니다 (${ROSTER_MAX}명). 라인업 관리에서 선수를 방출하세요.` }];
+    S.funds -= bonus;
+    base.salary = ask; base.contract = yearsFor(base); base.renewed = true;
     base.setFatigue(0);
     base.farm = firstTeam(myTeam()).length >= FIRST_MAX;           // 1군 정원이 차 있으면 2군으로
     joinMyTeam(base);
     voice(base, '불러 주셔서 감사합니다. 바로 보여드리겠습니다!', 'happy');
     myTeam().roster.push(base);
     S.players[base.id] = base;
+    if (found) S.found = S.found.filter(f => f !== found);
     dirty = true;
-    return [200, { player: base.toDict(), tp: S.tp, cost }];
+    return [200, { player: base.toDict(), cost: bonus, costText: money(bonus), salary: ask, funds: S.funds }];
   }
   function release(body) {
     const m = myTeam();
@@ -1381,11 +1509,14 @@ function createService(seed) {
     const rest = m.roster.filter(x => x !== p);
     if (rest.filter(x => !x.isPitcher).length < 9) return [409, { error: '야수가 9명보다 적어지면 경기를 할 수 없습니다.' }];
     if (rest.filter(x => x.isPitcher).length < 5) return [409, { error: '투수가 5명보다 적어지면 선발 로테이션이 돌지 않습니다.' }];
+    ensurePay(p);
+    const penalty = p.contract > 1 ? Math.round(p.salary * 0.3 / 100) * 100 : 0;          // 계약이 남은 선수를 방출하면 위약금(연봉의 30%)
+    S.funds -= penalty;
     m.roster = rest;
     delete S.players[p.id];       // 기록(stats)은 남겨 둠
     delete p.morale; delete p.ageSet;
     dirty = true;
-    return [200, { released: p.name }];
+    return [200, { released: p.name, penalty, penaltyText: penalty ? money(penalty) : '' }];
   }
 
   // ── 저장 / 불러오기 ──
@@ -1393,7 +1524,7 @@ function createService(seed) {
     const pl = Object.values(S.players).map(p => [p.id, p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era, p.fatigue, p.first || 0, p.last || 0, p.most || '',
       p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookie ? 1 : 0, p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
     const teams = S.teams.map(t => ({ id: t.id, name: t.name, user: t.user, group: t.group, league: t.league, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak, roster: t.roster.map(p => p.id) }));
-    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
+    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], funds: S.funds || 0, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
       devReport: S.devReport || null, mode: S.mode, year: S.year, length: S.length, difficulty: S.difficulty, day: S.day, tp: S.tp, done: S.done, champion: S.champion,
       recent: S.recent, news: S.news, schedule: S.schedule, stats: S.stats, players: pl, teams };
   }
@@ -1414,7 +1545,7 @@ function createService(seed) {
       if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
     });
     const teams = o.teams.map(t => ({ group: '', league: o.league || 'KBO', ...t, roster: t.roster.map(id => players[id]).filter(Boolean) }));
-    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
+    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], funds: o.funds || 0, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
       voices: o.voices || [], trades: o.trades || [], draft: o.draft && o.draft.pool.every(r => DB_BY_ID.has(r[8] || r[0])) ? o.draft : null,   // 옛 가상 신인 드래프트 저장은 버림
       devReport: o.devReport || null, offers: o.offers || [], offerDay: o.offerDay || 0,
       mode: o.mode || 'current', year: o.year, length: o.length, difficulty: o.difficulty, day: o.day, tp: o.tp, done: o.done, champion: o.champion,
@@ -1472,6 +1603,10 @@ function createService(seed) {
     else if (key === 'POST api/release') res = release(body);
     else if (key === 'POST api/retire') res = retireNow(body);
     else if (key === 'POST api/farm') res = farmMove(body);
+    else if (key === 'GET api/finance') res = [200, { ...financeView(), talks: (S.talks || []).map(t => ({ ...t, askText: money(t.ask), oldText: money(t.old), bonusText: money(t.bonus) })) }];
+    else if (key === 'POST api/contract') res = contractAct(body);
+    else if (key === 'GET api/scouts') res = [200, { scouts: scoutInfo(), funds: S.funds, fundsText: money(S.funds), found: foundPlayers().length }];
+    else if (key === 'POST api/scouts/hire') res = scoutHire(body);
     else if (key === 'GET api/retired') res = [200, { retired: (S.retired || []).slice(0, 80), last: S.retiredLast || [] }];
     else if (key === 'GET api/league') res = [200, leagueView()];
     else if (key === 'POST api/game') res = newGame(body);

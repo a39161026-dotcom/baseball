@@ -187,22 +187,25 @@ test('실존 선수: 현역 리그는 2025 소속, 레전드 리그는 최다 �
 test('영입·방출', () => {
   const svc = createService(41);
   svc.dispatch('POST', '/api/season/new', { league: 'KBO' });     // 자유 리그는 영입 상한 없음
-  const found = svc.dispatch('POST', '/api/scout/search', { q: 'ichiro', league: 'MLB' }).payload;
+  const found = svc.dispatch('POST', '/api/scout/search', { q: 'ichiro', league: 'MLB', all: true }).payload;
   assert.ok(found.results.some(r => r.name === '스즈키 이치로'), '영어로 검색해도 한국어 이름이 나옴');
-  assert.ok(svc.dispatch('POST', '/api/scout/search', { q: '이치로', league: 'MLB' }).payload.results.some(r => r.name === '스즈키 이치로'), '한국어 검색');
-  const kor = svc.dispatch('POST', '/api/scout/search', { q: '선동열' }).payload;
+  assert.ok(svc.dispatch('POST', '/api/scout/search', { q: '이치로', league: 'MLB', all: true }).payload.results.some(r => r.name === '스즈키 이치로'), '한국어 검색');
+  const kor = svc.dispatch('POST', '/api/scout/search', { q: '선동열', all: true }).payload;
   assert.strictEqual(kor.results[0].name, '선동열');
   // 다른 구단 소속은 못 데려옴
   const kiaPlayer = svc.state.teams[1].roster[0];
   assert.strictEqual(svc.dispatch('POST', '/api/scout/sign', { id: kiaPlayer.id }).status, 409);
   // 포인트가 있으면 자유 선수 영입
   const target = svc.dispatch('POST', '/api/scout/search', { league: 'MLB', pos: 'SS' }).payload.results.find(r => !r.owner);
-  svc.state.tp = 100;
+  svc.state.funds = 1000000;
   const before = svc.state.teams[0].roster.length;
   const r = svc.dispatch('POST', '/api/scout/sign', { id: target.id });
   assert.strictEqual(r.status, 200);
   assert.strictEqual(svc.state.teams[0].roster.length, before + 1);
-  assert.strictEqual(svc.state.tp, 100 - target.cost);
+  assert.strictEqual(svc.state.funds, 1000000 - target.cost, '영입금액(계약금)만큼 구단 자금 감소');
+  const hired = svc.state.teams[0].roster.find(p => p.id === target.id);
+  assert.strictEqual(hired.salary, target.salary, '연봉 = 시장가');
+  assert.ok(hired.contract >= 1);
   assert.strictEqual(svc.dispatch('POST', '/api/scout/sign', { id: target.id }).status, 409, '중복 영입 불가');
   // 방출 후 저장/불러오기
   assert.strictEqual(svc.dispatch('POST', '/api/release', { id: target.id }).status, 200);
@@ -370,15 +373,15 @@ test('드래프트와 성장: 시즌 종료 → 드래프트 → 다음 시즌 �
 test('새 리그를 시작하면 이전 리그의 훈련 효과가 남지 않음', () => {
   const svc = createService(64);
   svc.dispatch('POST', '/api/season/new', { league: 'KBO' });
-  const target = svc.dispatch('POST', '/api/scout/search', { q: '선동열' }).payload.results[0];
-  svc.state.tp = 100;
+  const target = svc.dispatch('POST', '/api/scout/search', { q: '선동열', all: true }).payload.results[0];
+  svc.state.funds = 1000000;
   svc.dispatch('POST', '/api/scout/sign', { id: target.id });
   const p = svc.state.teams[0].roster.find(x => x.id === target.id);
   p.potential = p.ovr + 3;
   svc.dispatch('POST', '/api/train', { id: p.id, kind: 'ovr' });
   assert.strictEqual(p.ovr, target.ovr + 1);
   svc.dispatch('POST', '/api/season/new', { league: 'KBO' });
-  const again = svc.dispatch('POST', '/api/scout/search', { q: '선동열' }).payload.results[0];
+  const again = svc.dispatch('POST', '/api/scout/search', { q: '선동열', all: true }).payload.results[0];
   assert.strictEqual(again.ovr, target.ovr);
 });
 
@@ -743,4 +746,61 @@ test('경험치: 경기에 나가면 자동으로 쌓이고 레벨업하면 능�
   const a = Object.values(svc.state.players).find(p => p.xpLv > 0), b = svc2.state.players[a.id];
   assert.strictEqual(b.xpLv, a.xpLv); assert.strictEqual(b.ovr, a.ovr);
   assert.strictEqual(JSON.stringify(b.sub), JSON.stringify(a.sub), '오른 세부 능력치가 저장됨');
+});
+
+test('경영: 연봉·구단 자금, 시즌 정산, FA 마켓, 스카우트, 계약 협상', () => {
+  const svc = createService(98);
+  svc.dispatch('POST', '/api/season/new', { league: 'KBO', length: 18, team: '삼성라이온즈' });
+  const S = svc.state, me = S.teams[0];
+  const f = svc.dispatch('GET', '/api/finance').payload;
+  assert.ok(f.payroll > 100000 && f.funds >= 30000 && f.expected > 0, '연봉 총액·자금·기대수익');
+  assert.ok(me.roster.every(p => p.salary >= 2000 && p.contract >= 1), '모든 선수에게 연봉·계약');
+  const star = me.roster.slice().sort((a, b) => b.ovr - a.ovr)[0], low = me.roster.slice().sort((a, b) => a.ovr - b.ovr)[0];
+  assert.ok(star.salary > low.salary * 3, '능력치가 높을수록 연봉이 훨씬 높음');
+  // FA 마켓: 기본은 소속 없는 현역만, '역대 포함'이면 은퇴 선수도
+  const fa = svc.dispatch('POST', '/api/scout/search', { q: '선동열' }).payload;
+  assert.strictEqual(fa.results.length, 0, '은퇴한 선동열은 FA 마켓에 없음');
+  assert.ok(svc.dispatch('POST', '/api/scout/search', { q: '선동열', all: true }).payload.results.length >= 1);
+  const faAll = svc.dispatch('POST', '/api/scout/search', { league: 'KBO' }).payload;
+  assert.ok(faAll.results.length > 10 && faAll.results.every(r => !r.owner && r.salary > 0 && r.bonus === Math.round(r.salary * 0.5 / 100) * 100));
+  // 스카우트: 노멀은 무료(쿨다운), 스페셜은 의뢰비
+  const h1 = svc.dispatch('POST', '/api/scouts/hire', { kind: 'normal' });
+  assert.strictEqual(h1.status, 200); assert.ok(h1.payload.free && h1.payload.found >= 1);
+  const funds0 = S.funds;
+  const h2 = svc.dispatch('POST', '/api/scouts/hire', { kind: 'special' });
+  assert.strictEqual(h2.status, 200); assert.strictEqual(S.funds, funds0 - 60000, '의뢰비 차감');
+  const list = svc.dispatch('POST', '/api/scout/search', { limit: 5 }).payload.results.filter(r => r.scouted);
+  assert.ok(list.length >= 5, '발굴한 선수가 FA 마켓 맨 위에');
+  S.funds = 5; assert.strictEqual(svc.dispatch('POST', '/api/scouts/hire', { kind: 'veteran' }).status, 409, '자금 부족');
+  // 방출 위약금
+  S.funds = 100000;
+  const vic = me.roster.find(p => p.contract > 1 && !p.isPitcher) || me.roster[0]; vic.contract = 3;
+  const r = svc.dispatch('POST', '/api/release', { id: vic.id });
+  assert.strictEqual(r.status, 200); assert.ok(r.payload.penalty > 0 && S.funds < 100000);
+  // 시즌 종료: 정산 + 계약 만료자 협상
+  me.roster.slice(0, 3).forEach(p => { p.contract = 1; });
+  const fundsBefore = S.funds;
+  svc.dispatch('POST', '/api/season/quick', { days: 18 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 18 });
+  assert.ok(S.finance && S.finance.year === S.year && S.funds !== fundsBefore, '시즌 정산');
+  assert.ok(svc.dispatch('GET', '/api/articles').payload.articles.some(a => a.tag === '경영'), '재정 결산 기사');
+  const talks = svc.dispatch('GET', '/api/finance').payload.talks;
+  assert.ok(talks.length >= 3 && talks[0].ask > 0 && talks[0].quote, '선수 한마디(요구 조건)');
+  S.funds = 1000000;
+  const t0 = talks[0], acc = svc.dispatch('POST', '/api/contract', { id: t0.id, action: 'accept' });
+  assert.strictEqual(acc.status, 200);
+  const pl = me.roster.find(p => p.id === t0.id);
+  assert.strictEqual(pl.salary, t0.ask); assert.strictEqual(pl.contract, t0.years);
+  const hg = svc.dispatch('POST', '/api/contract', { id: talks[1].id, action: 'haggle' });
+  assert.strictEqual(hg.status, 200); assert.ok(['ok', 'fail'].includes(hg.payload.haggle));
+  assert.strictEqual(svc.dispatch('POST', '/api/contract', { id: talks[1].id, action: 'haggle' }).status, 409, '협상은 한 번만');
+  const lv = svc.dispatch('POST', '/api/contract', { id: talks[2].id, action: 'leave' });
+  assert.ok(!me.roster.some(p => p.id === talks[2].id), '결별');
+  // 남은 협상은 다음 시즌 시작 때 자동 처리, 재계약 선수는 계약 연수 유지
+  svc.dispatch('POST', '/api/season/new', { keep: true });
+  assert.strictEqual((svc.state.talks || []).length, 0);
+  assert.strictEqual(svc.state.teams[0].roster.find(p => p.id === t0.id).contract, t0.years, '새 계약 연수는 줄지 않음');
+  // 저장/불러오기
+  const svc2 = createService(1);
+  assert.ok(svc2.importState(JSON.parse(JSON.stringify(svc.exportState()))));
+  assert.strictEqual(svc2.state.funds, svc.state.funds);
 });

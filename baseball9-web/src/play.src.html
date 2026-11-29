@@ -40,7 +40,27 @@
   header h1 b { color: var(--gold); }
   header .spacer { flex: 1; }
   header .info { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
-  main { max-width: 1120px; margin: 0 auto; }
+  main { max-width: 1680px; margin: 0 auto; }
+  /* PC(넓은 화면): 패널을 여러 열로 배치해 스크롤을 줄임 */
+  @media (min-width: 1100px) {
+    body { padding-left: 24px; padding-right: 24px; }
+    header { margin-left: -24px; margin-right: -24px; padding-left: 24px; }
+    #home, #office, #train, #stats, #intl { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0 14px; align-items: start; }
+    #home > .panel, #home > .grid2, #office > .panel, #train > .panel, #stats > .panel, #intl > .panel, #intl > div { margin-bottom: 14px; }
+    #home > * { grid-column: span 6; }
+    #home > #ticker, #home > #starPanel, #home > #champPanel { grid-column: 1 / -1; }
+    #home > #todayPanel { grid-column: span 7; } #home > #bizPanel { grid-column: span 5; }
+    #home > .grid2 { grid-column: span 7; } #home > #teamCard { grid-column: span 5; }
+    #office > * { grid-column: span 6; } #office > #draftPanel { grid-column: 1 / -1; }
+    #train > *, #stats > * { grid-column: span 6; } #intl > * { grid-column: 1 / -1; }
+    #stand, #news { max-width: 1100px; margin-inline: auto; }
+    #setup .lineupGrid { grid-template-columns: minmax(0, 1fr) 340px; }
+    .gameLayout { grid-template-columns: 320px minmax(0, 1fr) 320px; }
+    #field { height: clamp(320px, 38vw, 560px); }
+    #log { height: 300px; }
+    #pickTeams { grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); }
+  }
+  @media (min-width: 1500px) { #home > #todayPanel { grid-column: span 6; } #home > #bizPanel { grid-column: span 3; } #home > #teamCard { grid-column: span 3; } #home > .grid2 { grid-column: span 6; } #home > * { grid-column: span 4; } }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; min-width: 0; }
   .title { color: var(--gold); font-weight: 700; font-size: 14px; margin: 0 0 8px; }
   .muted { color: var(--muted); }
@@ -117,6 +137,25 @@
   .nv-tabs button.on { background: #2f7de1; color: #fff; }
   .nv-tabs button .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #ff5a4f; vertical-align: top; margin-left: 2px; }
   details.ls { margin-top: 10px; }
+  .faGrid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
+  @media (max-width: 820px) { .faGrid { grid-template-columns: 1fr; } }
+  .lt tr.scouted td { background: rgba(94,168,255,.10); } .lt tr.scouted td.n::after { content: ' 🔎'; }
+  .pay { background: #10192b; border-radius: 8px; padding: 10px 12px; margin-top: 12px; } .pay > div { display: flex; justify-content: space-between; padding: 3px 0; font-size: 13.5px; } .pay .big { color: var(--gold); font-size: 18px; font-weight: 800; }
+  .pay .tot { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 8px; font-weight: 800; }
+  .stg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; text-align: center; } .stg div { background: #10192b; border-radius: 6px; padding: 6px 2px; font-size: 11px; color: var(--muted); } .stg b { display: block; font-size: 15px; color: #5ea8ff; }
+  .scouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .scoutc { background: linear-gradient(180deg, #232f48, #182136); border: 1px solid #34425f; border-radius: 10px; padding: 14px; } .scoutc h4 { margin: 0 0 6px; font-size: 16px; } .scoutc .kv2 { font-size: 13px; color: var(--dim); line-height: 1.8; } .scoutc .kv2 b { color: #fff; }
+  .scoutc .free { display: inline-block; background: #1f6fd1; color: #fff; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 10px; margin-bottom: 6px; }
+  .talk { background: #10192b; border: 1px solid #34425f; border-radius: 10px; padding: 12px; margin-bottom: 10px; } .talk .q { font-size: 14px; margin: 6px 0 8px; color: #ffe2c4; } .talk .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ticker { display: flex; align-items: center; gap: 10px; background: #0a101c; border: 1px solid #2a3957; border-radius: 6px; padding: 6px 10px; margin-bottom: 12px; overflow: hidden; }
+  .ticker b { background: var(--gold); color: #fff; font-size: 11px; padding: 2px 7px; border-radius: 3px; flex: none; }
+  .ticker .tk { overflow: hidden; white-space: nowrap; flex: 1; } .ticker .tk span { display: inline-block; padding-left: 100%; animation: tick 40s linear infinite; font-size: 13px; color: var(--dim); }
+  @keyframes tick { to { transform: translateX(-100%); } }
+  .biz { display: grid; grid-template-columns: 1fr; gap: 6px; } .biz > div { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--line); padding: 5px 0; font-size: 13.5px; }
+  .biz span { color: var(--dim); } .biz b { font-weight: 800; text-align: right; } .biz b.pos { color: #43c06b; } .biz b.neg { color: #ff5a4f; }
+  .safe { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .safe .bar { height: 12px; border-radius: 6px; background: linear-gradient(90deg, #d93a2f, #e6b800, #43c06b); position: relative; } .safe .bar i { position: absolute; top: -3px; width: 4px; height: 18px; background: #fff; border-radius: 2px; box-shadow: 0 0 0 1px #000; }
+  .tcard { display: flex; align-items: center; gap: 12px; } .tcard .badge { width: 46px; height: 46px; font-size: 16px; } .tcard .nm { font-weight: 800; font-size: 16px; }
   .lineupGrid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; align-items: start; }
   .tt { font-weight: 800; margin: 2px 0 6px; color: #fff; } .tt .muted { font-weight: 400; font-size: 12px; }
   .lt { width: 100%; font-size: 13px; } .lt th { color: var(--muted); font-weight: 500; padding: 5px 6px; text-align: center; background: #19233a; }
@@ -335,6 +374,7 @@
 
   <!-- 홈 -->
   <section id="home">
+    <div id="ticker" class="ticker" hidden><b>NEWS</b><div class="tk"><span id="tickerText"></span></div></div>
     <div class="panel star" id="starPanel" hidden>
       <p class="title">⭐ 올스타전</p>
       <p id="starText" style="margin:0 0 10px"></p>
@@ -358,6 +398,17 @@
       </div></div>
       <div class="savebar" id="saveStatus"></div>
     </div>
+    <div class="panel" id="bizPanel">
+      <p class="title">💰 경영 정보 <button class="sm" id="goBiz" style="float:right;min-height:26px;padding:2px 8px">경영관리</button></p>
+      <div class="biz">
+        <div><span>구단자금</span><b id="bizFunds"></b></div>
+        <div><span>시즌 기대수익</span><b id="bizExp"></b></div>
+        <div><span>다음 시즌 운영비(연봉 총액)</span><b id="bizCost"></b></div>
+        <div><span>예비자금</span><b id="bizRes"></b></div>
+      </div>
+      <div class="safe"><span>위험</span><div class="bar"><i id="bizBar"></i></div><span>안정</span></div>
+      <p id="bizTalk" class="muted" style="margin:8px 0 0"></p>
+    </div>
     <div class="panel champ" id="champPanel" hidden>
       <p class="title" id="champTitle"></p>
       <p id="champText" style="margin:0 0 10px"></p>
@@ -370,6 +421,11 @@
     <div class="grid2">
       <div class="panel"><p class="title">최근 우리 경기</p><div id="recentList" class="muted"></div></div>
       <div class="panel"><p class="title">오늘 다른 구장</p><div id="newsList" class="muted"></div></div>
+    </div>
+    <div class="panel" id="teamCard">
+      <p class="title">⚾ 구단 정보</p>
+      <div class="tcard"><i class="badge" id="tcBadge"></i><div><div class="nm" id="tcName"></div><div class="muted" id="tcLeague"></div></div></div>
+      <div class="biz" style="margin-top:8px"><div><span>순위</span><b id="tcRank"></b></div><div><span>전적</span><b id="tcRec"></b></div><div><span>다음 경기</span><b id="tcNext"></b></div></div>
     </div>
     <div class="panel" id="offerHome" hidden><p class="title">📨 트레이드 제안</p><p id="offerHomeText" style="margin:0 0 8px"></p><button class="gold sm" id="goOffers">제안 보기</button></div>
     <div class="panel"><p class="title">🗣 라커룸</p><div id="homeVoices" class="muted"></div>
@@ -508,16 +564,26 @@
 
   <!-- 영입 -->
   <section id="scout" hidden>
-    <div class="panel">
-      <p class="title" id="scoutTitle">🔍 선수 영입</p>
-      <p class="muted" style="margin:0 0 10px">KBO·NPB·MLB 역대 선수 전체에서 찾을 수 있습니다. 능력치는 실제 기록(리그 평균 대비 OPS·평균자책점)으로 계산했습니다. 다른 구단 소속 선수는 데려올 수 없습니다.</p>
+    <div class="subtabs" id="scoutTabs"><button data-sc="fa" class="on">FA 마켓</button><button data-sc="hire">스카우트</button></div>
+    <div class="panel" id="faPanel">
+      <p class="title" id="scoutTitle">🤝 FA 마켓</p>
+      <p class="muted" style="margin:0 0 10px">어느 구단에도 없는 선수를 영입금액(계약금)을 내고 데려옵니다. 연봉은 시즌이 끝날 때 정산됩니다. 스카우트가 발굴한 선수(역대·연도별 선수 포함)는 맨 위에 나옵니다.</p>
       <div class="scout-filters">
         <input id="scoutQ" type="search" placeholder="이름 검색 (예: 이승엽, 이치로, Ruth)" autocomplete="off">
         <select id="scoutLeague" aria-label="리그"><option value="">전체 리그</option><option value="KBO">KBO</option><option value="NPB">NPB</option><option value="MLB">MLB</option></select>
         <select id="scoutPos" aria-label="포지션"><option value="">전체 포지션</option><option value="P">투수 전체</option><option value="SP">선발 SP</option><option value="RP">불펜 RP</option><option value="H">야수 전체</option><option value="C">포수 C</option><option value="1B">1루 1B</option><option value="2B">2루 2B</option><option value="3B">3루 3B</option><option value="SS">유격 SS</option><option value="OF">외야 OF</option><option value="DH">지명 DH</option></select>
+        <label class="lbl" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="scoutAll"> 역대 선수 포함</label>
       </div>
       <p class="savebar" id="scoutCount"></p>
-      <div id="scoutList"></div>
+      <div class="faGrid">
+        <div class="scroll-x"><table class="lt" id="faTable"></table></div>
+        <div class="panel ltd" id="faCard"></div>
+      </div>
+    </div>
+    <div class="panel" id="hirePanel" hidden>
+      <p class="title" id="hireTitle">🔎 스카우트 의뢰</p>
+      <p class="muted" style="margin:0 0 10px">스카우터에게 의뢰하면 조건(레벨 범위)에 맞는 선수를 발굴해 FA 마켓 맨 위에 올려 줍니다. 역대 선수와 "09 양현종" 같은 연도별 선수도 나옵니다. 노멀 스카우터는 6일마다 무료입니다.</p>
+      <div class="scouts" id="scoutCards"></div>
     </div>
   </section>
 
@@ -582,6 +648,13 @@
       </div>
       <div class="row" style="margin-top:10px"><button class="gold" id="tradeGo">트레이드 제안</button></div>
       <details style="margin-top:10px"><summary class="lbl">트레이드 기록</summary><div id="tradeHist" class="side"></div></details>
+    </div>
+    <div class="panel" id="finPanel">
+      <p class="title">💰 경영 관리</p>
+      <div class="biz" id="finBox"></div>
+      <p class="muted" id="finLast" style="margin:8px 0"></p>
+      <p class="lbl" style="margin:10px 0 6px" id="talkTitle">📝 계약 협상</p>
+      <div id="talkList"></div>
     </div>
     <div class="panel" id="retiredPanel">
       <p class="title">🎓 은퇴 선수 (명예의 전당)</p>
@@ -705,7 +778,7 @@
     const s = api('GET', '/api/season');
     $('seasonInfo').textContent = `${s.myName} · ${s.year} ${s.leagueLabel}${s.mode === 'legend' ? ' 레전드' : ''} · ${Math.min(s.day + 1, s.length)}/${s.length}일`;
     const me = s.standings.find(t => t.user);
-    $('recordInfo').textContent = `${me.w}승 ${me.l}패 · ${me.rank}위`;
+    $('recordInfo').textContent = `${me.w}승 ${me.l}패 · ${me.rank}위${s.finance ? ' · 💰 ' + s.finance.text.funds : ''}`;
     return s;
   }
   function refreshAll() { const s = refreshHeader(); if (s.started) go(currentTab === 'play' && !state ? 'home' : currentTab); else openPick(false); }
@@ -764,6 +837,17 @@
     $('newsList').innerHTML = s.news.length ? s.news.map(n => `<div class="newsline">${esc(n)}</div>`).join('') : '경기를 하면 다른 구장 결과가 나옵니다.';
     multiLg = s.league === 'ALL' || s.league === 'WORLD';
     $('miniStand').innerHTML = standRows(s.standings.slice(0, 5));
+    // 뉴스 티커 · 경영 정보 · 구단 정보 카드
+    $('ticker').hidden = !(s.ticker || []).length; $('tickerText').textContent = (s.ticker || []).join('   ·   ');
+    const fin = s.finance || {};
+    $('bizFunds').textContent = (fin.text || {}).funds || ''; $('bizExp').textContent = (fin.text || {}).expected || '';
+    $('bizCost').textContent = (fin.text || {}).payroll || ''; $('bizRes').textContent = (fin.text || {}).reserve || '';
+    $('bizRes').className = fin.reserve >= 0 ? 'pos' : 'neg'; $('bizBar').style.left = `calc(${Math.round((fin.safe || 0) * 100)}% - 2px)`;
+    $('bizTalk').textContent = s.talkCount ? `📝 계약 협상 ${s.talkCount}건이 기다리고 있습니다. (경영관리에서 처리)` : '';
+    setBadge($('tcBadge'), s.myName); $('tcName').textContent = s.myName; $('tcLeague').textContent = `${s.year} ${s.leagueLabel}`;
+    $('tcRank').textContent = s.myRecord ? `${s.myRecord.rank}위` : '-'; $('tcRec').textContent = s.myRecord ? `${s.myRecord.w}승 ${s.myRecord.l}패 (${s.myRecord.pct.toFixed(3).replace(/^0/, '')})` : '-';
+    $('tcNext').textContent = s.done ? '시즌 종료' : s.today ? (s.today.bye ? '휴식일' : `vs ${shortName(s.today.opponent)}`) : '-';
+    $('goBiz').onclick = () => go('office');
     $('newsHome').hidden = !(s.latestNews || []).length;
     $('newsHomeList').innerHTML = (s.latestNews || []).map(a => `<div class="headline" data-go="news"><b>${esc(a.title)}</b><span>${esc(a.sub || a.body.slice(0, 40))}</span></div>`).join('');
     $('newsHomeList').querySelectorAll('.headline').forEach(el => { el.onclick = () => go('news'); });
@@ -936,7 +1020,7 @@
     else {
       const isP = p.pos === 'SP' || p.pos === 'RP';
       $('ltDetail').innerHTML = `<div class="ph" style="display:flex;gap:10px;align-items:center"><i class="badge" style="background:${teamColor(league.teamName)}">${esc(badgeText(league.teamName))}</i><div style="min-width:0"><div style="font-weight:800;font-size:16px">${esc(p.name)}</div><div class="muted">${esc(p.pos)} · ${p.age}세</div></div><div style="margin-left:auto;text-align:center;font-weight:800;font-size:22px;line-height:1">${p.effOvr}<small style="display:block;font-size:10px;color:var(--muted)">OVR</small></div></div>` +
-        `<div class="kv" style="display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin-top:12px"><span class="muted">잠재력</span><b style="text-align:right">${p.potential}</b><span class="muted">시즌</span><b style="text-align:right;font-weight:600">${esc(p.season || '기록 없음')}</b><span class="muted">피로</span><b style="text-align:right">${p.fatigue}%</b><span class="muted">사기</span><b style="text-align:right">${esc(p.mood || '')} ${p.morale ?? ''}</b><span class="muted">성장</span><b style="text-align:right">Lv ${p.xpLv} · ${p.xp}/${p.xpNeed}</b></div>` + xpBar(p) + skillHtml(p.pos, p.sub) +
+        `<div class="kv" style="display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin-top:12px"><span class="muted">잠재력</span><b style="text-align:right">${p.potential}</b><span class="muted">시즌</span><b style="text-align:right;font-weight:600">${esc(p.season || '기록 없음')}</b><span class="muted">피로</span><b style="text-align:right">${p.fatigue}%</b><span class="muted">사기</span><b style="text-align:right">${esc(p.mood || '')} ${p.morale ?? ''}</b><span class="muted">성장</span><b style="text-align:right">Lv ${p.xpLv} · ${p.xp}/${p.xpNeed}</b><span class="muted">연봉</span><b style="text-align:right">${esc(p.salaryText || '')} · 계약 ${p.contract}년</b></div>` + xpBar(p) + skillHtml(p.pos, p.sub) +
         (isP ? `<button class="gold" style="width:100%;margin-top:12px" id="btnMakeStarter" ${starterId === p.id ? 'disabled' : ''}>${starterId === p.id ? '현재 선발' : '선발 투수로 지정'}</button>` : '');
       const mk = $('btnMakeStarter'); if (mk) mk.onclick = () => { starterId = p.id; renderSetup(); };
       if (setupKind === 'season') {                // 1군/2군 이동, 은퇴, 방출 (은퇴·방출은 한 번 더 눌러 확정)
@@ -958,7 +1042,7 @@
         rel.onclick = () => {
           if (!rel.dataset.armed) { rel.dataset.armed = '1'; rel.textContent = '정말 방출할까요? 한 번 더 누르세요'; rel.className = 'sm stop'; setTimeout(() => { if (rel.isConnected) { delete rel.dataset.armed; rel.textContent = '🗑 방출'; rel.className = 'sm'; } }, 3500); return; }
           touched = true;
-          try { const r = api('POST', '/api/release', { id: p.id }); toast(`${r.released} 선수를 방출했습니다`); save(); selPlayer = null; manualLineup = null; manualPos = {}; } catch (e) { toast(e.message); }
+          try { const r = api('POST', '/api/release', { id: p.id }); toast(`${r.released} 선수를 방출했습니다${r.penalty ? ' (위약금 ' + r.penaltyText + ')' : ''}`); save(); refreshHeader(); selPlayer = null; manualLineup = null; manualPos = {}; } catch (e) { toast(e.message); }
           renderSetup();
         };
         $('ltDetail').appendChild(rel);
@@ -1409,7 +1493,7 @@
 
   function doRelease(id) {
     touched = true;
-    try { const r = api('POST', '/api/release', { id }); toast(`${r.released} 선수를 방출했습니다`); save(); }
+    try { const r = api('POST', '/api/release', { id }); toast(`${r.released} 선수를 방출했습니다${r.penalty ? ' (위약금 ' + r.penaltyText + ')' : ''}`); save(); refreshHeader(); }
     catch (e) { toast(e.message); }
     renderTrain();
   }
@@ -1424,33 +1508,56 @@
     return '<div class="skills">' + names.map((n, i) => `<span>${n} <b style="color:${skillColor(sub[i])}">${sub[i]}</b></span>`).join('') + '</div>';
   };
   let scoutTimer = null;
-  function renderScout() {
-    const r = api('POST', '/api/scout/search', { q: $('scoutQ').value, league: $('scoutLeague').value, pos: $('scoutPos').value, limit: 50 });
-    $('scoutTitle').textContent = `🔍 선수 영입 · 훈련 포인트 ${r.tp} · 로스터 ${r.rosterSize}/${r.rosterMax}`;
-    $('scoutCount').textContent = r.total ? `${r.total.toLocaleString()}명 중 능력치 순 상위 ${r.results.length}명` : '조건에 맞는 선수가 없습니다.';
-    const list = $('scoutList');
-    list.innerHTML = '';
-    r.results.forEach(p => {
-      const row = document.createElement('div');
-      row.className = 'scout-row';
-      const years = p.first ? `${p.first}–${p.last}` : '';
-      const owner = p.owner ? ` · <b style="color:${p.ownerMine ? 'var(--led)' : 'var(--dim)'}">${esc(p.owner)}</b>` : '';
-      row.innerHTML = `<div style="min-width:0"><div class="nm" style="font-weight:600">${esc(p.name)}${lgTag(p.league)} <span class="muted">${esc(p.pos)}</span></div>` +
-        `<div class="sub" style="color:var(--dim);font-size:12px">OVR ${p.ovr}${p.potential > p.ovr ? ' / 잠재력 ' + p.potential : ''} · ${esc(p.team || '')} ${years}${owner}</div>${skillHtml(p.pos, p.sub)}</div>`;
-      const b = document.createElement('button');
-      b.className = 'order sm';
-      if (p.owner) { b.textContent = p.ownerMine ? '우리 팀' : '소속 있음'; b.disabled = true; }
-      else { b.textContent = `영입 (${p.cost}P)`; b.disabled = r.tp < p.cost || r.rosterSize >= r.rosterMax; b.onclick = () => doSign(p.id); }
-      row.append(b);
-      list.appendChild(row);
-    });
-  }
+  const money = x => { x = Math.round(x || 0); return x >= 10000 ? `${Math.floor(x / 10000)}억${x % 10000 ? ' ' + (x % 10000).toLocaleString() + '만' : ''}원` : `${x.toLocaleString()}만원`; };
+  let scoutSub = 'fa', faSel = null;
   function doSign(id) {
     touched = true;
-    try { const r = api('POST', '/api/scout/sign', { id }); toast(`${r.player.name} 영입! (${r.cost}P 사용)`); save(); manualLineup = null; }
+    try { const r = api('POST', '/api/scout/sign', { id }); toast(`${r.player.name} 영입! (영입금액 ${r.costText})`); save(); manualLineup = null; refreshHeader(); }
     catch (e) { toast(e.message); }
     renderScout();
   }
+  function renderScout() {
+    $('faPanel').hidden = scoutSub !== 'fa'; $('hirePanel').hidden = scoutSub !== 'hire';
+    document.querySelectorAll('#scoutTabs button').forEach(b => b.classList.toggle('on', b.dataset.sc === scoutSub));
+    if (scoutSub === 'hire') renderHire(); else renderFa();
+  }
+  function renderFa() {
+    const r = api('POST', '/api/scout/search', { q: $('scoutQ').value, league: $('scoutLeague').value, pos: $('scoutPos').value, all: $('scoutAll').checked, limit: 60 });
+    $('scoutTitle').textContent = `🤝 FA 마켓 · 구단자금 ${r.fundsText} · 로스터 ${r.rosterSize}/${r.rosterMax}`;
+    $('scoutCount').textContent = r.total ? `${r.total.toLocaleString()}명 중 능력치 순 상위 ${r.results.length}명` : '조건에 맞는 선수가 없습니다.';
+    if (!faSel || !r.results.find(x => x.id === faSel)) faSel = r.results.length ? r.results[0].id : null;
+    $('faTable').innerHTML = '<tr><th>원소속</th><th>선수이름</th><th>레벨</th><th>영입금액</th></tr>' + r.results.map(p =>
+      `<tr data-id="${esc(p.id)}" class="${p.scouted ? 'scouted' : ''} ${faSel === p.id ? 'sel' : ''}"><td>${esc((p.team || '').replace(/(타이거즈|라이온즈|트윈스|베어스|위즈|랜더스|자이언츠|이글스|다이노스|히어로즈)$/, '') || '-')}</td>` +
+      `<td class="n">${esc(p.name)}${lgTag(p.league)} <span class="muted">${esc(p.pos)}</span></td><td>${p.level}</td><td>${money(p.bonus)}</td></tr>`).join('');
+    $('faTable').querySelectorAll('tr[data-id]').forEach(tr => { tr.onclick = () => { faSel = tr.dataset.id; renderFa(); }; });
+    const p = r.results.find(x => x.id === faSel);
+    if (!p) { $('faCard').innerHTML = '<div class="hint" style="color:var(--muted);text-align:center;padding-top:60px">리스트에서 선수를 클릭해 주십시오.</div>'; return; }
+    const isP = p.pos === 'SP' || p.pos === 'RP', names = isP ? ['탈삼진', '제구'] : ['컨택', '파워', '선구', '주루'];
+    const cells = names.map((n, i) => `<div>${n}<b>${p.sub ? p.sub[i] : '-'}</b></div>`).concat([`<div>OVR<b>${p.ovr}</b></div>`, `<div>잠재력<b>${p.potential}</b></div>`]).slice(0, isP ? 4 : 6);
+    const total = p.bonus + p.salary * p.years, can = r.funds >= p.bonus && r.rosterSize < r.rosterMax && !p.owner;
+    $('faCard').innerHTML = `<div class="ph" style="display:flex;gap:10px;align-items:center"><i class="badge" style="background:${teamColor(p.team || p.name)}">${esc(badgeText(p.team || p.name))}</i><div style="min-width:0"><div style="font-weight:800;font-size:16px">${esc(p.name)} <span class="muted" style="font-weight:400">(레벨${p.level})</span></div><div class="muted">${esc(p.team || '')} · ${esc(p.pos)}${p.age ? ' · ' + p.age + '세' : ''}</div></div></div>` +
+      `<div class="stg">${cells.join('')}</div>` + (p.season ? `<div class="muted" style="margin-top:8px;font-size:12px">${esc(p.season)}</div>` : '') +
+      `<div class="pay"><div><span>영입금액</span><span class="big">${money(p.bonus)}</span></div><div><span>연봉 (${p.years}년 계약)</span><span>${money(p.salary)}</span></div><div class="tot"><span>합계 (계약금 + ${p.years}년 연봉)</span><span>${money(total)}</span></div></div>` +
+      `<button class="gold" id="faSign" style="width:100%;margin-top:12px" ${can ? '' : 'disabled'}>${p.owner ? (p.ownerMine ? '우리 팀 선수' : '소속 있음') : r.funds < p.bonus ? '구단 자금 부족' : r.rosterSize >= r.rosterMax ? '로스터 가득 참' : '영입'}</button>`;
+    const sg = $('faSign'); if (sg && can) sg.onclick = () => doSign(p.id);
+  }
+  function renderHire() {
+    const r = api('GET', '/api/scouts');
+    $('hireTitle').textContent = `🔎 스카우트 의뢰 · 구단자금 ${r.fundsText} · 발굴한 선수 ${r.found}명 대기 중`;
+    $('scoutCards').innerHTML = r.scouts.map(c => `<div class="scoutc">${c.free ? '<span class="free">무료 의뢰 가능</span>' : c.freeIn ? `<span class="muted" style="font-size:12px">무료 의뢰까지 ${c.freeIn}일</span><br>` : ''}<h4>${esc(c.name)}</h4>` +
+      `<div class="kv2">탐색범위: <b>${esc(c.range)}</b><br>탐색조건: <b>모든 선수 (역대·연도별 포함)</b><br>발굴 인원: <b>최대 ${c.n}명</b><br>의뢰비: <b>${c.free ? '무료' : c.feeText}</b></div>` +
+      `<button class="gold" data-hire="${c.id}" style="width:100%;margin-top:10px" ${c.free || r.funds >= c.fee ? '' : 'disabled'}>스카우트 의뢰</button></div>`).join('');
+    $('scoutCards').querySelectorAll('[data-hire]').forEach(b => { b.onclick = () => {
+      touched = true;
+      try { const x = api('POST', '/api/scouts/hire', { kind: b.dataset.hire }); toast(`${x.found}명을 발굴했습니다${x.free ? ' (무료)' : ''}. FA 마켓 맨 위에서 확인하세요.`); save(); refreshHeader(); scoutSub = 'fa'; }
+      catch (e) { toast(e.message); }
+      renderScout();
+    }; });
+  }
+  document.querySelectorAll('#scoutTabs button').forEach(b => { b.onclick = () => { scoutSub = b.dataset.sc; renderScout(); }; });
+  $('scoutAll').onchange = () => { faSel = null; renderFa(); };
+
+
   $('scoutQ').addEventListener('input', () => { clearTimeout(scoutTimer); scoutTimer = setTimeout(renderScout, 250); });
   $('scoutLeague').onchange = renderScout;
   $('scoutPos').onchange = renderScout;
@@ -1511,7 +1618,23 @@
     const r = api('GET', '/api/retired');
     $('retiredList').innerHTML = r.retired.length ? '<ul style="padding-left:18px">' + r.retired.map(x => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.pos)} · ${x.age}세 · ${esc(x.team)} · ${x.year}시즌 은퇴${x.years ? ' · ' + x.years + '시즌' : ''}${x.user ? ' · 우리 팀' : ''}</span></li>`).join('') + '</ul>' : '<span class="muted">아직 은퇴한 선수가 없습니다.</span>';
   }
-  function renderOffice() { renderOffers(); renderDraft(); renderTrade(); renderLocker(); renderRetired(); }
+  function renderFinance() {
+    const f = api('GET', '/api/finance');
+    $('finBox').innerHTML = [['구단자금', f.text.funds], ['시즌 기대수익', f.text.expected], ['다음 시즌 운영비(연봉 총액)', f.text.payroll], ['예비자금', f.text.reserve]].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+    $('finLast').textContent = f.last ? `${f.last.year} 시즌 결산: 수입 ${money(f.last.revenue)} − 연봉 ${money(f.last.payroll)} = ${f.last.net >= 0 ? '+' : ''}${money(f.last.net)}${f.last.champ ? ' (우승 보너스 포함)' : ''}` : '시즌이 끝나면 수입과 선수단 연봉이 정산됩니다. 수입은 팀 성적(승률)에 따라 달라집니다.';
+    $('talkTitle').textContent = f.talks.length ? `📝 계약 협상 ${f.talks.length}건 — 계약이 끝나는 선수들이 요구 조건을 말합니다 (다음 시즌을 시작하면 남은 협상은 자동 처리)` : '📝 계약 협상 — 지금 협상할 선수가 없습니다 (시즌이 끝나면 계약이 끝나는 선수가 나옵니다)';
+    $('talkList').innerHTML = f.talks.map(t => `<div class="talk" data-id="${esc(t.id)}"><b>${esc(t.name)}</b> <span class="muted">${esc(t.pos)} · ${t.age}세 · 레벨${t.level} · OVR ${t.ovr}</span>` +
+      `<div class="q">“${esc(t.quote)}”</div><div class="muted" style="font-size:12.5px">현재 연봉 ${t.oldText} → 요구 ${t.askText} · ${t.years}년 · 계약금 ${t.bonusText}</div>` +
+      `<div class="btns" style="margin-top:8px"><button class="gold sm" data-act="accept">계약 (계약금 ${t.bonusText})</button><button class="sm" data-act="haggle" ${t.haggled ? 'disabled' : ''}>깎아 보기</button><button class="sm" data-act="leave">결별</button></div></div>`).join('');
+    $('talkList').querySelectorAll('.talk').forEach(box => box.querySelectorAll('button').forEach(b => { b.onclick = () => {
+      touched = true;
+      try { const r = api('POST', '/api/contract', { id: box.dataset.id, action: b.dataset.act }); save(); refreshHeader();
+        toast(r.signed ? `${r.signed} 재계약!` : r.left ? `${r.left} 선수와 결별했습니다` : r.haggle === 'ok' ? '협상 성공! 요구액이 내려갔습니다' : '협상 실패… 요구액이 올랐습니다'); manualLineup = null; }
+      catch (e) { toast(e.message); }
+      renderFinance();
+    }; }));
+  }
+  function renderOffice() { renderOffers(); renderDraft(); renderTrade(); renderLocker(); renderRetired(); renderFinance(); }
   function renderOffers() {
     const { offers } = api('GET', '/api/trade/offers');
     $('offerPanel').hidden = !offers.length;
