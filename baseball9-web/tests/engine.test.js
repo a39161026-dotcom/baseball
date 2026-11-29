@@ -994,3 +994,21 @@ test('저장 후 불러와도 투타 손이 유지됨 (좌타자가 우타로 �
   const svc2 = createService(5); assert.ok(svc2.importState(st));
   assert.strictEqual(sides(svc2), 'LR', '불러온 뒤에도 좌타석·우타석 모두 등장');
 });
+
+test('대타·대수비로 빠진 선수는 같은 경기에 다시 나오지 않음', () => {
+  for (let g = 0; g < 40; g++) {
+    const { gs, e } = newGame(75, 100 + g);
+    ['mine', 'theirs'].forEach(k => { const t = gs[k]; for (let i = 0; i < 4; i++) t.roster.push(mk(k + '벤치' + i, ['OF', '2B', 'SS', 'C'][i], 70)); });
+    e.autoMine = true;
+    const out = { mine: new Set(), theirs: new Set() }; let guard = 0;
+    while (!gs.done && guard++ < 20000) {
+      if (e.needsDecision()) e.ackDecision();
+      const before = { mine: [...gs.mine.lineup], theirs: [...gs.theirs.lineup] };
+      e.step();
+      ['mine', 'theirs'].forEach(k => {
+        before[k].forEach(p => { if (!gs[k].lineup.includes(p)) out[k].add(p); });
+        gs[k].lineup.forEach(p => assert.ok(!out[k].has(p), '빠진 선수가 다시 라인업에 들어옴: ' + p.name));
+      });
+    }
+  }
+});

@@ -33327,13 +33327,15 @@ class TeamState {
     this.name = name; this.user = user;
     this.lineup = []; this.roster = []; this.batterIdx = 0; this.pitcher = null;
     this.pitcherLines = []; this.runsByInning = []; this.score = 0; this.hits = 0;
+    this.gone = new Set();                     // 교체돼 빠진 선수 (한 번 빠지면 그 경기에 다시 못 나옴)
   }
   get currentSlot() { return this.lineup.length ? this.batterIdx % this.lineup.length : 0; }
   currentBatter() { return this.lineup.length ? this.lineup[this.currentSlot] : null; }
   nextBatter() { return this.lineup.length ? this.lineup[(this.currentSlot + 1) % this.lineup.length] : null; }
   advanceBatter() { this.batterIdx++; }
   currentLine() { return this.pitcherLines.length ? this.pitcherLines[this.pitcherLines.length - 1] : null; }
-  bench() { return this.roster.filter(p => !p.isPitcher && !this.lineup.includes(p)); }
+  swapIn(idx, sub) { this.gone.add(this.lineup[idx]); this.lineup[idx] = sub; }
+  bench() { return this.roster.filter(p => !p.isPitcher && !this.lineup.includes(p) && !this.gone.has(p)); }
   bullpen() {
     return this.roster.filter(p => p.isPitcher && p !== this.pitcher
       && !this.pitcherLines.some(l => l.pitcher === p));
@@ -33925,7 +33927,7 @@ class GameEngine {
       for (const weak of field) {
         const sub = bench.filter(b => b.pos === weak.pos).sort((a, b) => this.glove(b) - this.glove(a))[0];
         if (sub && this.glove(sub) >= this.glove(weak) + 8 && sub.effOvr >= weak.effOvr - 18) {
-          t.lineup[t.lineup.indexOf(weak)] = sub; this.subCount[side]++;
+          t.swapIn(t.lineup.indexOf(weak), sub); this.subCount[side]++;
           r.add('MANAGER', `🛡 ${side === 'mine' ? '코치 판단 ' : ''}대수비: ${C.nm(weak)} → ${C.nm(sub)} (${weak.pos}, 리드를 지키는 수비)`);
           break;
         }
@@ -33944,7 +33946,7 @@ class GameEngine {
         const sub = bench.filter(b => this.speedOf(b) >= 65 && b.effOvr >= run.effOvr - 15).sort((a, b) => this.speedOf(b) - this.speedOf(a))[0];
         const idx = t.lineup.indexOf(run);
         if (sub && idx >= 0) {
-          t.lineup[idx] = sub; gs.runners[base] = sub; this.subCount[side]++;
+          t.swapIn(idx, sub); gs.runners[base] = sub; this.subCount[side]++;
           r.add('MANAGER', `🏃 ${side === 'mine' ? '코치 판단 ' : ''}대주자: ${C.nm(run)} → ${C.nm(sub)} (${base + 1}루)`);
           return;
         }
@@ -33954,7 +33956,7 @@ class GameEngine {
     if (Math.abs(lead) > 3) return;
     const best = bench.filter(b => !b.isPitcher).sort((a, b) => b.effOvr - a.effOvr)[0];
     if (best && best.effOvr - cur.effOvr >= (scoring ? 7 : 10)) {
-      t.lineup[t.currentSlot] = best; this.subCount[side]++;
+      t.swapIn(t.currentSlot, best); this.subCount[side]++;
       r.add('MANAGER', `🔁 ${side === 'mine' ? '코치 판단 ' : ''}대타: ${C.nm(cur)} → ${C.nm(best)}`);
     }
   }
@@ -34024,7 +34026,7 @@ class GameEngine {
     const gs = this.gs, t = gs.mine;
     if (gs.done || !gs.top || !t.bench().includes(sub)) return false;
     const old = t.currentBatter();
-    t.lineup[t.currentSlot] = sub;
+    t.swapIn(t.currentSlot, sub);
     gs.balls = 0; gs.strikes = 0;
     this.atBatFresh = true; this.pendingBunt = false;
     this.queue.push(['MANAGER', C.pinchHit(old, sub)]);
@@ -34037,7 +34039,7 @@ class GameEngine {
     if (!old || !t.bench().includes(sub)) return false;
     const idx = t.lineup.indexOf(old);
     if (idx < 0) return false;
-    t.lineup[idx] = sub;
+    t.swapIn(idx, sub);
     gs.runners[base] = sub;
     this.queue.push(['MANAGER', C.pinchRun(old, sub, base + 1)]);
     return true;
