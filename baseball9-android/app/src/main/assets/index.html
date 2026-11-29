@@ -35815,7 +35815,7 @@ function createService(seed) {
     // 동일인 키·국가는 선수 DB 에서 다시 붙임
     Object.values(players).forEach(p => {
       const vid = String(p.id), at = vid.indexOf('@'), b = DB_BY_ID.get(at < 0 ? vid : vid.slice(0, at));
-      if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
+      if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.bats = b.bats; p.throws = b.throws; p.en = b.en; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
     });
     const teams = o.teams.map(t => ({ group: '', league: o.league || 'KBO', ...t, roster: t.roster.map(id => players[id]).filter(Boolean) }));
     S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], funds: o.funds || 0, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,

@@ -983,3 +983,14 @@ test('투타 손: 선수 데이터에 있고, 투구 기록에 화면 연출용 
   }
   assert.ok(seen.hit > 5 && seen.res.has('BALL'));
 });
+
+test('저장 후 불러와도 투타 손이 유지됨 (좌타자가 우타로 바뀌지 않음)', () => {
+  const sides = svc => {
+    const set = new Set(); const g = svc.dispatch('POST', '/api/game', {}).payload; let st = g.state, n = 0;
+    while (!st.done && n++ < 300) { st = svc.dispatch('POST', `/api/game/${g.state.gameId}/advance`, { mode: 'pitch', ack: true }).payload.state; set.add(st.plate[st.plate.length - 1].bh); }
+    return [...set].sort().join('');
+  };
+  const svc = createService(5), st = JSON.parse(JSON.stringify(svc.exportState()));
+  const svc2 = createService(5); assert.ok(svc2.importState(st));
+  assert.strictEqual(sides(svc2), 'LR', '불러온 뒤에도 좌타석·우타석 모두 등장');
+});
