@@ -900,3 +900,41 @@ test('대타·대주자·대수비 자동(코치): 접전 후반에 알아서 �
   e.step();
   assert.strictEqual(gs.mine.lineup.map(p => p.name).join(), b2, '꺼져 있으면 자동 교체 없음');
 });
+
+test('선수 겹침 없음: 한 사람은 리그 전체에서 한 곳에만 (연도별 선수·기본 선수·리그 이동 포함)', () => {
+  const base = p => String(p.person || p.id).split('@')[0];
+  const check = (svc, label) => {
+    const seen = new Map();
+    svc.state.teams.forEach(t => t.roster.forEach(p => { const k = base(p); assert.ok(!seen.has(k), `${label}: ${p.name}(${k}) 중복 — ${seen.get(k)} / ${t.name}`); seen.set(k, t.name); }));
+  };
+  for (const league of ['KBO', 'ALL']) {
+    const svc = createService(7);
+    svc.dispatch('POST', '/api/season/new', { league, length: 18 });
+    check(svc, league + ' 시작');
+    for (let y = 0; y < 3; y++) {
+      svc.dispatch('POST', '/api/season/quick', { days: 9 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 9 });
+      svc.dispatch('POST', '/api/draft/auto', {});
+      check(svc, league + ' 드래프트 ' + y);
+      svc.dispatch('POST', '/api/season/new', { keep: true });
+      check(svc, league + ' 다음 시즌 ' + y);
+    }
+  }
+  // 지명된 사람의 다른 버전은 드래프트 풀에서 사라짐
+  const svc = createService(8);
+  svc.dispatch('POST', '/api/season/new', { league: 'KBO', length: 18 });
+  svc.dispatch('POST', '/api/season/quick', { days: 9 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 9 });
+  const pool = svc.dispatch('GET', '/api/draft').payload.pool;
+  const pick = pool.find(p => /^\d\d /.test(p.name));
+  const person = String(pick.id).split('@')[0];
+  svc.dispatch('POST', '/api/draft/pick', { id: pick.id });
+  assert.ok(svc.dispatch('GET', '/api/draft').payload.pool.every(p => String(p.id).split('@')[0] !== person), '지명한 사람의 다른 버전도 풀에서 제거');
+  // 이미 데려간 사람은 FA 마켓·스카우트에 안 나옴
+  const found = svc.dispatch('POST', '/api/scout/search', { q: pick.name.replace(/^\d\d /, ''), all: true }).payload.results;
+  assert.ok(found.every(r => String(r.id).split('@')[0] !== person || r.owner), '소속 있는 사람은 영입 불가 표시');
+  // 이전 세이브에 중복이 있으면 불러올 때 AI 쪽 중복 정리
+  const st = svc.state, a = st.teams[1].roster[0], dup = st.teams[2].roster[0];
+  dup.person = a.person || a.id;            // 일부러 같은 사람으로 만들기
+  const svc2 = createService(1);
+  assert.ok(svc2.importState(JSON.parse(JSON.stringify(svc.exportState()))));
+  check(svc2, '불러온 뒤');
+});

@@ -9,6 +9,7 @@ const LEAGUE_KEYS = ['KBO', 'NPB', 'MLB', 'WORLD', 'ALL'];
 const LEAGUE_LABEL = { KBO: 'KBO', NPB: 'NPB', MLB: 'MLB', WORLD: '월드', ALL: '통합' };
 // 국가대표 대회 (WBC 방식): 8개국, 2개 조
 const pk = p => p.person || p.id;           // 동일인 키
+const bpk = p => String(pk(p)).split('@')[0];   // 연도별 선수('09 양현종')도 같은 사람이면 같은 키 — 한 사람은 리그 전체에서 한 곳에만
 
 function createService(seed) {
   const rng = makeRng(seed);
@@ -120,6 +121,7 @@ function createService(seed) {
       autoContracts();                               // 남은 계약 협상은 자동 처리
       if (S.draft) { while (S.draft.pick < S.draft.order.length * S.draft.rounds && S.draft.pool.length && myTeam().roster.length < ROSTER_MAX) draftPick({ auto: true }); }
       devReport = ageAndDevelop();             // 나이 +1, 어린 선수 성장 / 노장 하락
+      dedupeRosters();
       carry = { voices: S.voices || [], trades: S.trades || [] };
       teams = S.teams;
       teams.forEach(t => { t.w = 0; t.l = 0; t.rs = 0; t.ra = 0; t.streak = ''; });
@@ -1034,13 +1036,13 @@ function createService(seed) {
   }
   function refillRoster(t) {                 // AI 구단: 은퇴로 모자란 자리를 아무 구단에도 없는 선수로 채움
     const owned = new Set((S.retired || []).map(r => r.id));              // 은퇴한 선수는 다시 뽑지 않음
-    S.teams.forEach(x => x.roster.forEach(p => owned.add(pk(p))));
+    S.teams.forEach(x => x.roster.forEach(p => owned.add(bpk(p))));
     const need = pitcher => (pitcher ? 9 - t.roster.filter(p => p.isPitcher).length : 11 - t.roster.filter(p => !p.isPitcher).length);
     [true, false].forEach(pit => {
       let n = need(pit);
       if (n <= 0) return;
-      const pool = DB.filter(p => p.isPitcher === pit && !owned.has(pk(p)) && !owned.has(p.id) && p.last >= LEAGUES[p.league].last - 1 && p.birthYear).sort((a, b) => b.ovr - a.ovr);
-      for (const p of pool) { if (n <= 0) break; if (p.league !== t.league) continue; owned.add(pk(p)); initAge(p); p.age++; t.roster.push(p); S.players[p.id] = p; n--; }       // 이미 한 살 먹은 다른 선수들과 맞춤
+      const pool = DB.filter(p => p.isPitcher === pit && !owned.has(bpk(p)) && !owned.has(p.id) && p.last >= LEAGUES[p.league].last - 1 && p.birthYear).sort((a, b) => b.ovr - a.ovr);
+      for (const p of pool) { if (n <= 0) break; if (p.league !== t.league) continue; owned.add(bpk(p)); initAge(p); p.age++; t.roster.push(p); S.players[p.id] = p; n--; }       // 이미 한 살 먹은 다른 선수들과 맞춤
     });
   }
   function retireSeason() {
@@ -1163,27 +1165,30 @@ function createService(seed) {
   }
   // 스카우트: 의뢰비를 내면 조건에 맞는 선수를 발굴해 줌 (역대 선수와 연도별 선수까지)
   const SCOUTS = { normal: { name: '노멀 스카우터', lo: 1, hi: 9, fee: 10000, n: 3, freeEvery: 6 }, veteran: { name: '베테랑 스카우터', lo: 5, hi: 10, fee: 30000, n: 4 }, special: { name: '스페셜 스카우터', lo: 6, hi: 10, fee: 60000, n: 8 } };
-  function foundPlayers() { return (S.found || []).map(f => f.year ? seasonVersion(DB_BY_ID.get(f.baseId), f.year, f.ovr, f.team) : DB_BY_ID.get(f.baseId)).filter(Boolean); }
+  function foundPlayers() {
+    const owned = new Set(); S.teams.forEach(t => t.roster.forEach(p => owned.add(bpk(p))));
+    S.found = (S.found || []).filter(f => { const b = DB_BY_ID.get(f.baseId); return b && !owned.has(bpk(b)); });          // 누군가 데려간 사람은 목록에서 빠짐
+    return S.found.map(f => f.year ? seasonVersion(DB_BY_ID.get(f.baseId), f.year, f.ovr, f.team) : DB_BY_ID.get(f.baseId)).filter(Boolean); }
   function scoutHire(body) {
     const cfg = SCOUTS[body.kind];
     if (!cfg) return [404, { error: '그런 스카우터는 없습니다.' }];
     S.scout = S.scout || { nextFree: 0 };
     const free = cfg.freeEvery && S.day >= S.scout.nextFree;
     if (!free && S.funds < cfg.fee) return [409, { error: `구단 자금이 모자랍니다 (의뢰비 ${money(cfg.fee)} 필요).` }];
-    const owned = new Set(); S.teams.forEach(t => t.roster.forEach(p => owned.add(pk(p))));
-    const have = new Set((S.found || []).map(f => f.baseId + '@' + (f.year || 0)));
+    const owned = new Set(); S.teams.forEach(t => t.roster.forEach(p => owned.add(bpk(p))));
+    const have = new Set((S.found || []).map(f => bpk(DB_BY_ID.get(f.baseId) || { id: f.baseId })));          // 이미 발굴한 사람은 또 안 나옴
     const out = [];
     for (let tries = 0; out.length < cfg.n && tries < 600; tries++) {
       const base = DB[rng.randrange(DB.length)];
-      if (owned.has(pk(base)) || !base.birthYear && false) continue;
+      if (owned.has(bpk(base))) continue;
       let entry = null;
       const sea = SEASONS[base.id];
       if (sea && rng.random() < 0.45) {                       // 같은 선수의 특정 시즌 버전 ("09 양현종")
         const [y, t, o] = sea[rng.randrange(sea.length)];
         if (levelOf({ ovr: o }) >= cfg.lo && levelOf({ ovr: o }) <= cfg.hi) entry = { baseId: base.id, year: y, ovr: o, team: SEASON_TEAMS[t] };
       } else if (levelOf(base) >= cfg.lo && levelOf(base) <= cfg.hi) entry = { baseId: base.id };
-      if (!entry || have.has(entry.baseId + '@' + (entry.year || 0))) continue;
-      have.add(entry.baseId + '@' + (entry.year || 0)); out.push(entry);
+      if (!entry || have.has(bpk(base))) continue;
+      have.add(bpk(base)); out.push(entry);
     }
     if (free) S.scout.nextFree = S.day + cfg.freeEvery; else S.funds -= cfg.fee;
     S.found = [...out, ...(S.found || [])].slice(0, 24);
@@ -1192,6 +1197,20 @@ function createService(seed) {
   }
   const scoutInfo = () => Object.entries(SCOUTS).map(([id, c]) => ({ id, name: c.name, range: `레벨 ${c.lo}~${c.hi}`, fee: c.fee, feeText: money(c.fee), n: c.n,
     free: !!(c.freeEvery && S.day >= ((S.scout || {}).nextFree || 0)), freeIn: c.freeEvery ? Math.max(0, ((S.scout || {}).nextFree || 0) - S.day) : null }));
+
+  // 같은 사람이 여러 구단에 있으면 정리: 내 팀 선수는 그대로, AI 쪽 중복만 제거(둘 다 AI면 능력치 높은 쪽 유지) — 이전 세이브의 겹침도 고침
+  function dedupeRosters() {
+    const seen = new Map();
+    [myTeam(), ...S.teams.filter(t => !t.user)].forEach(t => [...t.roster].forEach(p => {
+      const k = bpk(p), prev = seen.get(k);
+      if (!prev) { seen.set(k, { t, p }); return; }
+      if (prev.t === t && t.user) return;
+      const drop = prev.t.user ? { t, p } : (prev.p.ovr >= p.ovr ? { t, p } : prev);
+      if (drop === prev) seen.set(k, { t, p });
+      drop.t.roster = drop.t.roster.filter(x => x !== drop.p); delete S.players[drop.p.id];
+    }));
+    S.teams.forEach(t => { if (!t.user) { refillRoster(t); manageFarm(t); } });
+  }
 
   function ageAndDevelop() {
     const report = [];
@@ -1338,7 +1357,7 @@ function createService(seed) {
   }
   function draftCandidates() {
     const owned = new Set(), ownedIds = new Set();
-    S.teams.forEach(t => t.roster.forEach(p => { owned.add(pk(p)); ownedIds.add(p.id); }));
+    S.teams.forEach(t => t.roster.forEach(p => { owned.add(bpk(p)); ownedIds.add(p.id); }));
     const shuffle = arr => arr.map(x => [rng.random(), x]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
     const rows = [], seenBase = new Set();
     const bands = (list, n, ovrOf, push) => DRAFT_BANDS.forEach(([lo, hi, share]) => {
@@ -1355,8 +1374,8 @@ function createService(seed) {
     ['KBO', 'NPB', 'MLB'].forEach(lg => {
       const perPerson = new Map();
       bands(shuffle(vers[lg]), DRAFT_SIZE[lg][1], x => x[3], ([id, y, t, o]) => {
-        const base = DB_BY_ID.get(id), key = pk(base);
-        if ((perPerson.get(key) || 0) >= 2 || ownedIds.has(`${id}@${y}`)) return false;      // 한 사람의 연도 버전은 풀에 최대 2개
+        const base = DB_BY_ID.get(id), key = bpk(base);
+        if ((perPerson.get(key) || 0) >= 2 || owned.has(bpk(base)) || ownedIds.has(`${id}@${y}`)) return false;      // 이미 어느 팀에 있는 사람이거나, 한 사람의 연도 버전이 풀에 3개 이상이면 제외
         perPerson.set(key, (perPerson.get(key) || 0) + 1);
         const v = seasonVersion(base, y, o, SEASON_TEAMS[t]);
         rows.push([v.id, v.name, v.pos, lg, v.age, v.ovr, v.potential, `${y}년 ${SEASON_TEAMS[t]}`, id, y, SEASON_TEAMS[t], base.en || '']);
@@ -1366,9 +1385,9 @@ function createService(seed) {
     // ② 기본 선수 (어느 구단에도 없는 선수)
     const baseShuffled = shuffle(DB);
     ['KBO', 'NPB', 'MLB'].forEach(lg => {
-      bands(baseShuffled.filter(p => p.league === lg && !owned.has(pk(p))), DRAFT_SIZE[lg][0], p => p.ovr, p => {
-        if (seenBase.has(pk(p))) return false;              // 리그를 오간 같은 사람은 한 번만
-        seenBase.add(pk(p));
+      bands(baseShuffled.filter(p => p.league === lg && !owned.has(bpk(p))), DRAFT_SIZE[lg][0], p => p.ovr, p => {
+        if (seenBase.has(bpk(p))) return false;              // 리그를 오간 같은 사람은 한 번만
+        seenBase.add(bpk(p));
         const active = p.last >= LEAGUES[lg].last - 1 && p.birthYear;
         rows.push([p.id, p.name, p.pos, lg, active ? S.year - p.birthYear : p.age, p.ovr, p.potential, `${p.first}~${p.last} ${p.team || ''}`.trim(), p.id, 0, '', p.en || '']);
         return true;
@@ -1400,6 +1419,8 @@ function createService(seed) {
   }
   function takeProspect(teamId, poolIdx) {
     const D = S.draft, row = D.pool.splice(poolIdx, 1)[0], t = team(teamId);
+    const pkey = bpk(DB_BY_ID.get(row[8] || row[0]));
+    D.pool = D.pool.filter(r => bpk(DB_BY_ID.get(r[8] || r[0])) !== pkey);        // 지명된 사람의 다른 버전(연도별·기본 선수)은 풀에서 모두 빠짐
     const p = row[9] ? seasonVersion(DB_BY_ID.get(row[8]), row[9], row[5], row[10]) : DB_BY_ID.get(row[0]);
     p.setFatigue(0); initAge(p); p.farm = true;                    // 드래프트 신인은 2군에서 시작
     p.salary = Math.max(2000, Math.round(salaryFor(p) * 0.6 / 100) * 100); p.contract = 3; p.renewed = true;       // 신인 계약: 연봉은 시장가의 60%, 3년
@@ -1487,9 +1508,9 @@ function createService(seed) {
 
   // ── 영입 / 방출 ──
   function ownerOf(id) {
-    const base = DB_BY_ID.get(id) || S.players[id];
-    const key = base ? pk(base) : id;
-    const t = S.teams.find(x => x.roster.some(p => p.id === id || pk(p) === key));
+    const base = DB_BY_ID.get(String(id).split('@')[0]) || S.players[id];
+    const key = base ? bpk(base) : String(id).split('@')[0];
+    const t = S.teams.find(x => x.roster.some(p => p.id === id || bpk(p) === key));
     return t ? t.name : null;
   }
   // FA 마켓: 기본은 어느 구단에도 없는 현역 선수(FA). '역대 선수 포함'을 켜면 모든 시대 선수. 스카우트가 발굴한 선수는 맨 위
@@ -1514,6 +1535,9 @@ function createService(seed) {
       res.push(p);
     }
     res.sort((a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
+    const seenPerson = new Set(foundList.map(bpk)), uniq = [];
+    res.forEach(p => { const k = bpk(p); if (!seenPerson.has(k)) { seenPerson.add(k); uniq.push(p); } });          // 리그를 오간 같은 사람은 한 줄(능력치 높은 쪽)로
+    res.length = 0; res.push(...uniq);
     const total = res.length + foundList.length;
     const row = (p, scouted) => { const ask = p.salary && ownerOf(p.id) ? p.salary : salaryFor(p); return {
       id: p.id, name: p.name, pos: p.pos, league: p.league, ovr: p.ovr, potential: p.potential, age: p.age, level: levelOf(p),
@@ -1595,6 +1619,7 @@ function createService(seed) {
       devReport: o.devReport || null, offers: o.offers || [], offerDay: o.offerDay || 0,
       mode: o.mode || 'current', year: o.year, length: o.length, difficulty: o.difficulty, day: o.day, tp: o.tp, done: o.done, champion: o.champion,
       recent: o.recent || [], news: o.news || [], schedule: o.schedule, stats: o.stats || {}, players, teams };
+    dedupeRosters();                                // 이전 세이브에 같은 사람이 여러 구단에 있으면 정리
     games.clear();
     dirty = false;
     return true;
