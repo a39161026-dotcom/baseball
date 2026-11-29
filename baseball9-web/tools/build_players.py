@@ -523,6 +523,13 @@ def build_mlb():
                     country=lambda p: country_of(p.get("birthCountry")), bat_c=bat_c, pit_c=pit_c, bat_y=bat_y, pit_y=pit_y)
 
 
+def hand_code(bats, throws):
+    """타석·투구 손: 'RR' = 우타 우투, 'LR' = 좌타 우투, 'SR' = 양타 우투"""
+    b = {"right": "R", "r": "R", "left": "L", "l": "L", "both": "S", "b": "S", "s": "S"}.get(str(bats or "").strip().lower(), "R")
+    t = {"right": "R", "r": "R", "left": "L", "l": "L"}.get(str(throws or "").strip().lower(), "R")
+    return b + t
+
+
 def assemble(prefix, league, people, bat_r, pit_r, starters, fld, bat_team, pit_team, name, birth, fallback_pos, team_name,
              franchise=lambda code: code, roman=lambda p: ("", ""), country=lambda p: "", bat_c=None, pit_c=None, bat_y=None, pit_y=None):
     bat_c, pit_c = bat_c or {}, pit_c or {}
@@ -570,8 +577,9 @@ def assemble(prefix, league, people, bat_r, pit_r, starters, fld, bat_team, pit_
         yr = sorted((y, ('긴테쓰 버펄로스' if league == 'NPB' and tm[(pid, y)] == 'KINTETSU' else team_name(tm[(pid, y)])), o + LEAGUE_OFFSET[league]) for y, o in (pit_yi if is_pitcher else bat_yi).get(pid, []) if (pid, y) in tm)
         if yr:
             SEASON_ROWS[prefix + pid] = [(y, t, max(40, o)) for y, t, o in yr]
+        hd = hand_code(p.get("Bats") or p.get("bats"), p.get("Throws") or p.get("throws")) if p else "RR"
         out.append([prefix + pid, nm, pos, league, by or 0, ovr, pot, last_team, most, r["first"], r["last"], r["peak"],
-                    country(p) if p else "", rl, rf, sub])
+                    country(p) if p else "", rl, rf, sub, hd])
     return out
 
 
@@ -653,7 +661,7 @@ def link_persons(rows):
         if r[3] == "NPB" and r[12] in ("KOR", "TPE") and r[4] and r[4] < 1945 and k == r[0]:
             r[12] = "JPN"
         r[13] = k if members[k] > 1 else 0      # 혼자인 선수는 키 생략(파일 크기 절약)
-        del r[14]
+        del r[14]                 # 로마자 이름(rf) 제거 → [.., sub, 손, ..]
     return linked
 
 
@@ -752,7 +760,7 @@ def main():
     rows.sort(key=lambda r: (r[3], -r[5], r[1]))
     header = ("// 선수 DB — tools/build_players.py 로 생성 (직접 수정하지 마세요)\n"
               "// 출처: KBO 공식 기록, NPB 공식/npbstats, MLB Lahman Database (frankmkpark/mnk_datasets 정리본)\n"
-              "// [id, 이름, 포지션, 리그, 출생연도, OVR, 잠재력, 마지막 소속, 최다 소속 구단(계보), 첫 시즌, 마지막 시즌, 전성기 시즌, 국가, 동일인 키, 세부능력: 타자[컨택,파워,선구,주루] / 투수[탈삼진,제구], 영어 이름(검색용, NPB·MLB)]\n")
+              "// [id, 이름, 포지션, 리그, 출생연도, OVR, 잠재력, 마지막 소속, 최다 소속 구단(계보), 첫 시즌, 마지막 시즌, 전성기 시즌, 국가, 동일인 키, 세부능력: 타자[컨택,파워,선구,주루] / 투수[탈삼진,제구], 타석·투구 손('RR'=우타우투, 'LR'=좌타우투, 'SR'=양타우투), 영어 이름(검색용, NPB·MLB)]\n")
     body = "const PLAYERS = [\n" + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows) + "\n];\n"
     leagues = {
         "KBO": {"name": "KBO 리그", "last": LEAGUE_LAST["KBO"], "groups": ["드림", "나눔"],

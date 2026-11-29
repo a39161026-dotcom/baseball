@@ -34,7 +34,8 @@ def people(ids):
             res[p["id"]] = {"name": p["fullName"], "first": p.get("firstName", ""), "last": p.get("lastName", ""),
                             "birth": (p.get("birthDate") or "0000")[:4], "country": p.get("birthCountry", ""),
                             "pos": p.get("primaryPosition", {}).get("abbreviation", ""),
-                            "debut": (p.get("mlbDebutDate") or "")[:4]}
+                            "debut": (p.get("mlbDebutDate") or "")[:4],
+                            "bats": p.get("batSide", {}).get("code", ""), "throws": p.get("pitchHand", {}).get("code", "")}
     return res
 
 

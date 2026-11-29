@@ -127,7 +127,7 @@ def _mlb_prepare(people_rows):
             if nid not in existing:
                 new_people.append({"playerID": nid, "birthYear": (p.get("birth") or "0")[:4], "nameFirst": p.get("first", ""),
                                    "nameLast": p.get("last", ""), "nameGiven": p.get("name", ""),
-                                   "birthCountry": p.get("country", ""), "debut": p.get("debut", "")})
+                                   "birthCountry": p.get("country", ""), "debut": p.get("debut", ""), "bats": p.get("bats", ""), "throws": p.get("throws", "")})
                 existing.add(nid)
                 if p.get("debut") and int(p["debut"] or 0) < FIRST_YEAR:
                     REPORT["mlb_unmatched_veteran"].append((p["name"], p["birth"], p["debut"]))
@@ -272,8 +272,11 @@ def _kbo_prepare(people_rows):
             continue
         pos = KBO_POS.get(v.get("pos", ""), "Infielder")
         foreign = not re.search(r"(초|중|고)", v.get("career", ""))
+        hd = v.get("hand", "")                         # 예: 우투좌타
+        throws = "Left" if hd.startswith("좌투") else "Right"
+        bats = "Left" if hd.endswith("좌타") else "Both" if hd.endswith("양타") else "Right"
         new.append({"PlayerID": pid, "Name": v["name"], "Nationality": "" if foreign else "Korea", "Position": pos,
-                    "BirthYear": v.get("birth") or "", "LastNameEng": "", "FirstNameEng": ""})
+                    "BirthYear": v.get("birth") or "", "LastNameEng": "", "FirstNameEng": "", "Bats": bats, "Throws": throws})
     return people_rows + new
 
 
@@ -351,13 +354,13 @@ def _npb_prepare(people_rows):
         by_last[(_norm_jp(r.get("nameLast")), r.get("birthYear"))].append(r)
     ros = {}
     for team, lst in roster.items():
-        for sec, name, born in lst:
-            ros[(team, _norm(name))] = (sec, born, name)
+        for sec, name, born, tt, bb in lst:
+            ros[(team, _norm(name))] = (sec, born, name, tt, bb)
 
     def resolve(team, name):
         last, first = _npb_split(name)
         key = (_norm_jp(last), _norm_jp(first))
-        sec, born, _ = ros.get((team, _norm(name)), ("", 0, ""))
+        sec, born, _, tt, bb = ros.get((team, _norm(name)), ("", 0, "", "", ""))
         cands = idx.get(key, [])
         if born:
             c = [r for r in cands if str(born) == r.get("birthYear")]
@@ -368,9 +371,9 @@ def _npb_prepare(people_rows):
         elif len(cands) > 1:
             cands = []
         if cands:
-            return cands[0]["playerID"], born or int(cands[0].get("birthYear") or 0), sec, last, first, False
+            return cands[0]["playerID"], born or int(cands[0].get("birthYear") or 0), sec, last, first, False, tt, bb
         pid = "9%d" % (zlib.crc32(("%s|%s|%s" % (last, first, born)).encode()) % 10 ** 8)
-        return pid, born, sec, last, first, True
+        return pid, born, sec, last, first, True, tt, bb
 
     new_people, seen_new = [], set()
     bat, pit, fld = [], [], []
@@ -382,11 +385,11 @@ def _npb_prepare(people_rows):
                 team, name = r[0], r[1]
                 if not name:
                     continue
-                pid, born, sec, last, first, is_new = resolve(team, name)
+                pid, born, sec, last, first, is_new, tt, bb = resolve(team, name)
                 if is_new and pid not in seen_new:
                     seen_new.add(pid)
                     new_people.append({"playerID": pid, "birthYear": born or "", "nameLast": last, "nameFirst": first,
-                                       "nameGiven": "%s %s" % (first, last), "birthPlace": "Japan", "Position": sec})
+                                       "nameGiven": "%s %s" % (first, last), "birthPlace": "Japan", "Position": sec, "throws": tt, "bats": bb})
                     if y == latest and (kind == "bat" and _f(r[col["PA"] + 1]) >= 100):
                         REPORT["npb_new_regular"].append((name, team, born))
                 g = lambda h: r[col[h] + 1] if h in col and col[h] + 1 < len(r) else 0

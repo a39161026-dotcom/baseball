@@ -963,3 +963,23 @@ test('올스타: 통합·월드 리그는 KBO·NPB·MLB 선수를 섞어 두 팀
   const kq = k.dispatch('GET', '/api/allstar/squads').payload;
   assert.ok(/드림 올스타|나눔 올스타/.test(kq.mine.name + kq.theirs.name));
 });
+
+test('투타 손: 선수 데이터에 있고, 투구 기록에 화면 연출용 정보(타석 방향·타구 결과)가 담김', () => {
+  const svc = createService(21);
+  const g = svc.dispatch('POST', '/api/game', {}).payload;
+  const st = g.state;
+  assert.ok(['L', 'R', 'S'].includes(st.cardB.bats) && ['L', 'R'].includes(st.cardP.throws));
+  let seen = { res: new Set(), hit: 0 }, guard = 0, s = st;
+  while (!s.done && guard++ < 400) {
+    s = svc.dispatch('POST', `/api/game/${st.gameId}/advance`, { mode: 'pitch', ack: true }).payload.state;
+    const ev = s.plate[s.plate.length - 1];
+    assert.ok(ev && ['L', 'R'].includes(ev.bh) && ['L', 'R'].includes(ev.ph) && ev.bn && ev.pn && typeof ev.top === 'boolean');
+    seen.res.add(ev.res);
+    if (ev.res === 'IN_PLAY') {
+      seen.hit++;
+      assert.ok(['HR', '3B', '2B', '1B', 'GO', 'DP', 'FO', 'LO'].includes(ev.result), ev.result);
+      assert.ok(ev.dir >= -1 && ev.dir <= 1 && ev.dist > 0 && ev.dist < 1.6);
+    }
+  }
+  assert.ok(seen.hit > 5 && seen.res.has('BALL'));
+});

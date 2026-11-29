@@ -33,7 +33,7 @@ def roster(code):
         c = [html.unescape(re.sub(r"<[^>]+>", "", x)).strip() for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
         if len(c) >= 3 and "rosterRegister" in tr and sec and sec != "MANAGERS":
             by = re.search(r"(\d{4})", c[2])
-            out.append([sec, c[1], int(by.group(1)) if by else 0])
+            out.append([sec, c[1], int(by.group(1)) if by else 0, c[5] if len(c) > 6 else '', c[6] if len(c) > 6 else ''])      # 투·타
     return out
 
 

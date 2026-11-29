@@ -52,7 +52,7 @@ class Player {
       fatigue: this.fatigue, hp: this.hp, condition: this.condition[0], team: this.team, league: this.league,
       first: this.first || null, last: this.last || null, country: this.country || '',
       age: this.age, potential: this.potential, morale: this.morale === undefined ? null : this.morale, rookie: !!this.rookie,
-      sub: this.sub || null, farm: !!this.farm, salary: this.salary || 0, contract: this.contract || 0, xp: Math.round(this.xp || 0), xpLv: this.xpLv || 0, xpNeed: xpNeedOf(this.xpLv) };
+      sub: this.sub || null, bats: this.bats || 'R', throws: this.throws || 'R', farm: !!this.farm, salary: this.salary || 0, contract: this.contract || 0, xp: Math.round(this.xp || 0), xpLv: this.xpLv || 0, xpNeed: xpNeedOf(this.xpLv) };
   }
 }
 
@@ -313,18 +313,26 @@ class GameEngine {
     if (pitch === 'BALL') {
       gs.balls++;
       r.add('PITCH', tag + C.ball(this.rng) + this.count());
-      if (gs.balls >= 4) { this.walk(r, off, dfn, batter, false); this.endAtBat(r, off); }
+      if (gs.balls >= 4) { ev.end = 'BB'; this.walk(r, off, dfn, batter, false); this.endAtBat(r, off); }
     } else if (pitch === 'WHIFF' || pitch === 'CALLED') {
       gs.strikes++;
       r.add('PITCH', tag + (pitch === 'WHIFF' ? C.whiff(this.rng) : C.called(this.rng)) + this.count());
-      if (gs.strikes >= 3) { this.strikeout(r, dfn, batter, pitch === 'CALLED'); this.endAtBat(r, off); }
+      if (gs.strikes >= 3) { ev.end = 'K'; this.strikeout(r, dfn, batter, pitch === 'CALLED'); this.endAtBat(r, off); }
     } else if (pitch === 'FOUL') {
       if (gs.strikes < 2) gs.strikes++;
       r.add('PITCH', tag + C.foul(this.rng) + this.count());
     } else {
       const n0 = r.lines.length;
       this.contact(r, off, dfn, batter, bk, pOvr, call);
-      ev.outcome = r.lines.slice(n0).some(([k]) => k === 'HIT') ? 'hit' : 'out';
+      const added = r.lines.slice(n0), txt = added.map(l => l[1]).join(' ');
+      ev.outcome = added.some(([k]) => k === 'HIT') ? 'hit' : 'out';
+      ev.result = /홈런/.test(txt) ? 'HR' : /3루타/.test(txt) ? '3B' : /2루타/.test(txt) ? '2B' : ev.outcome === 'hit' ? '1B'
+        : /병살/.test(txt) ? 'DP' : /라인드라이브/.test(txt) ? 'LO' : /뜬공|플라이/.test(txt) ? 'FO' : 'GO';
+      // 타구 방향·거리(화면 연출용): 우타는 당겨 치면 좌측, 좌타는 우측. 방향 -1(좌익선)~+1(우익선), 거리 0~1.3(1.0=외야 펜스)
+      const R = this.cosRng, pull = (batter.bats === 'L' || (batter.bats === 'S' && pitcher.throws !== 'L')) ? 1 : -1;
+      const dir = Math.max(-1, Math.min(1, pull * 0.25 + (R.random() + R.random() - 1) * 1.0));
+      const dist = { HR: 1.15 + R.random() * 0.2, '3B': 0.9 + R.random() * 0.15, '2B': 0.75 + R.random() * 0.2, '1B': 0.35 + R.random() * 0.35, GO: 0.25 + R.random() * 0.2, DP: 0.25 + R.random() * 0.15, FO: 0.55 + R.random() * 0.4, LO: 0.45 + R.random() * 0.25 }[ev.result];
+      ev.dir = Math.round(dir * 100) / 100; ev.dist = Math.round(dist * 100) / 100;
       this.endAtBat(r, off);
     }
     this.finish(r);
@@ -363,7 +371,9 @@ class GameEngine {
     } else if (pitch === 'WHIFF') { x = R.random() * 2.1 - 1.05; y = R.random() * 1.3 - 1.1; }
     else if (pitch === 'CALLED') { if (R.random() < 0.5) { x = edge(); y = R.random() * 1.8 - 0.9; } else { x = R.random() * 1.8 - 0.9; y = edge(); } }
     else { x = (R.random() + R.random() - 1) * 0.95; y = (R.random() + R.random() - 1) * 0.95; }
-    const ev = { n: this.plate.length + 1, res: pitch, type, speed, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
+    const bh = batter.bats === 'S' ? (pitcher.throws === 'L' ? 'R' : 'L') : (batter.bats || 'R');   // 양타는 투수 반대편 타석
+    const ev = { n: this.plate.length + 1, res: pitch, type, speed, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100,
+      top: gs.top, bn: batter.name, bh, pn: pitcher.name, ph: pitcher.throws || 'R' };
     this.plate.push(ev);
     return ev;
   }
@@ -800,11 +810,12 @@ const OPP_POS = ['SP', 'RP', 'RP', 'C', '1B', '2B', '3B', 'SS', 'OF', 'OF', 'OF'
 
 // players.js 행: [id, 이름, 포지션, 리그, 출생연도, OVR, 잠재력, 마지막 소속, 최다 소속(계보), 첫 시즌, 마지막 시즌, 전성기, 국가, 동일인 키]
 function playerFromRow(r) {
-  const [id, name, pos, league, by, ovr, pot, last, most, first, lastY, peak, country, person, sub, en] = r;
+  const [id, name, pos, league, by, ovr, pot, last, most, first, lastY, peak, country, person, sub, hand, en] = r;
   const p = new Player(name, pos, league, by ? peak - by : 28, ovr, pot, 0, 1, last, peak);
   p.id = id; p.most = most; p.first = first; p.last = lastY;
   p.country = country || ''; p.person = person || id;   // 리그가 달라도 같은 사람이면 같은 person
   p.en = en || '';                                         // 영어 이름(검색용, NPB·MLB)
+  p.bats = (hand || 'RR')[0]; p.throws = (hand || 'RR')[1];   // 타석 손(R·L·S 양타), 투구 손(R·L)
   p.sub = sub && sub.length ? sub : null;                 // 타자 [컨택,파워,선구,주루] / 투수 [탈삼진,제구]
   p.birthYear = by || 0;
   return p;
@@ -812,7 +823,7 @@ function playerFromRow(r) {
 // 같은 선수를 새 객체로 복사 (국가대표·올스타처럼 소속팀 피로와 분리할 때)
 function clonePlayer(p) {
   const c = new Player(p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era);
-  Object.assign(c, { id: p.id, most: p.most, first: p.first, last: p.last, country: p.country, person: p.person, birthYear: p.birthYear, sub: p.sub, en: p.en });
+  Object.assign(c, { id: p.id, most: p.most, first: p.first, last: p.last, country: p.country, person: p.person, birthYear: p.birthYear, sub: p.sub, en: p.en, bats: p.bats, throws: p.throws });
   return c;
 }
 const buildAllPlayers = () => PLAYERS.map(playerFromRow);

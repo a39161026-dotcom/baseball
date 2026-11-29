@@ -91,8 +91,9 @@ def detail(pid, kind="Hitter"):
         out["team"], out["name"] = m.group(1), m.group(2)
     m = re.search(r"생년월일: (\d{4})년", t)
     out["birth"] = int(m.group(1)) if m else 0
-    m = re.search(r"포지션: (\S+?)\(", t)
+    m = re.search(r"포지션: (\S+?)\((\S*?)\)", t)
     out["pos"] = m.group(1) if m else ""
+    out["hand"] = m.group(2) if m else ""            # 예: 우투좌타
     m = re.search(r"경력: (.+?) 입단 계약금", t)
     out["career"] = m.group(1) if m else ""
     return out
@@ -118,7 +119,7 @@ def fetch_details():
             for pid, ts in teams.items():
                 if pid not in base or len(ts) > 1:
                     want.setdefault(pid, kind)
-    todo = [p for p in want if p not in have]
+    todo = [p for p in want if p not in have or 'hand' not in have[p]]
     print("details:", len(want), "todo", len(todo), file=sys.stderr)
     for i, pid in enumerate(todo):
         for _ in range(3):
