@@ -1012,3 +1012,12 @@ test('대타·대수비로 빠진 선수는 같은 경기에 다시 나오지 �
     }
   }
 });
+
+test('구단 자금 변동은 내역(ledger)에 사유와 함께 기록됨', () => {
+  const svc = createService(8);
+  const f0 = svc.dispatch('GET', '/api/finance').payload, before = f0.funds;
+  const r = svc.dispatch('POST', '/api/scouts/hire', { kind: 'special' });
+  const f1 = svc.dispatch('GET', '/api/finance').payload;
+  assert.ok(f1.funds < before);
+  assert.ok(f1.ledger.length >= 1 && /스카우트/.test(f1.ledger[0].label) && f1.ledger[0].amount < 0);
+});

@@ -658,6 +658,7 @@
       <p class="title">💰 경영 관리</p>
       <div class="biz" id="finBox"></div>
       <p class="muted" id="finLast" style="margin:8px 0"></p>
+      <div id="finLedger" style="font-size:12.5px;margin:6px 0"></div>
       <p class="lbl" style="margin:10px 0 6px" id="talkTitle">📝 계약 협상</p>
       <div id="talkList"></div>
     </div>
@@ -1654,6 +1655,7 @@
     const f = api('GET', '/api/finance');
     $('finBox').innerHTML = [['구단자금', f.text.funds], ['시즌 기대수익', f.text.expected], ['다음 시즌 운영비(연봉 총액)', f.text.payroll], ['예비자금', f.text.reserve]].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
     $('finLast').textContent = f.last ? `${f.last.year} 시즌 결산: 수입 ${money(f.last.revenue)} − 연봉 ${money(f.last.payroll)} = ${f.last.net >= 0 ? '+' : ''}${money(f.last.net)}${f.last.champ ? ' (우승 보너스 포함)' : ''}` : '시즌이 끝나면 수입과 선수단 연봉이 정산됩니다. 수입은 팀 성적(승률)에 따라 달라집니다.';
+    $('finLedger').innerHTML = f.ledger.length ? '<b>💰 자금 내역 (최근)</b>' + f.ledger.map(l => `<div class="newsline" style="display:flex;justify-content:space-between;gap:8px"><span>${l.year}년 ${l.day}일 · ${esc(l.label)}</span><b style="color:${l.amount < 0 ? 'var(--red)' : 'var(--led)'};white-space:nowrap">${l.amount < 0 ? '−' : '+'}${l.text}</b></div>`).join('') : '';
     $('talkTitle').textContent = f.talks.length ? `📝 계약 협상 ${f.talks.length}건 — 계약이 끝나는 선수들이 요구 조건을 말합니다 (다음 시즌을 시작하면 남은 협상은 자동 처리)` : '📝 계약 협상 — 지금 협상할 선수가 없습니다 (시즌이 끝나면 계약이 끝나는 선수가 나옵니다)';
     $('talkList').innerHTML = f.talks.map(t => `<div class="talk" data-id="${esc(t.id)}"><b>${esc(t.name)}</b> <span class="muted">${esc(t.pos)} · ${t.age}세 · 레벨${t.level} · OVR ${t.ovr}</span>` +
       `<div class="q">“${esc(t.quote)}”</div><div class="muted" style="font-size:12.5px">현재 연봉 ${t.oldText} → 요구 ${t.askText} · ${t.years}년 · 계약금 ${t.bonusText}</div>` +

@@ -144,7 +144,7 @@ function createService(seed) {
       stats: {}, tp: keep && S ? S.tp : 10, recent: [], news: [], done: false, champion: null,
       allStar: { day: length >= 18 ? Math.floor(length / 2) : -1, done: false, result: null },
       intl: S && S.intl || null, voices: carry ? carry.voices : [], trades: carry ? carry.trades : [],
-      draft: null, devReport, offers: [], offerDay: 0, plan: keep && S ? S.plan : null, funds: keep && S ? S.funds : 0, talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [],
+      draft: null, devReport, offers: [], offerDay: 0, plan: keep && S ? S.plan : null, funds: keep && S ? S.funds : 0, ledger: keep && S ? (S.ledger || []) : [], talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [],
     };
     prevLeader = null;
     teams.forEach(t => t.roster.forEach(ensurePay));
@@ -1126,20 +1126,25 @@ function createService(seed) {
     let h = 0; for (const c of String(p.id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
     p.contract = 1 + h % 3;
   }
+  function fund(delta, label) {                  // 구단 자금 변동 + 내역 기록 (왜 줄었는지 경영 화면에서 확인)
+    S.funds += delta;
+    (S.ledger = S.ledger || []).push({ year: S.year, day: S.day, label, amount: delta, funds: S.funds });
+    if (S.ledger.length > 60) S.ledger.splice(0, S.ledger.length - 60);
+  }
   const payroll = t => t.roster.reduce((a, p) => { ensurePay(p); return a + p.salary; }, 0);
   function financeView() {
     const me = myTeam(), pay = payroll(me), avg = S.teams.reduce((a, t) => a + teamStrength(t), 0) / S.teams.length;
     const pct = clamp(0.5 + (teamStrength(me) - avg) / 50, 0.3, 0.7);                       // 전력 기준 기대 승률
     const expected = Math.round(pay * (0.6 + 0.8 * pct) + 50000);                            // 시즌 기대수익
     const reserve = S.funds + expected - pay;                                                 // 예비자금
-    return { funds: S.funds, payroll: pay, expected, nextCost: pay, reserve, safe: clamp(reserve / Math.max(1, pay * 0.5), 0, 1), last: S.finance || null,
+    return { funds: S.funds, payroll: pay, expected, nextCost: pay, reserve, safe: clamp(reserve / Math.max(1, pay * 0.5), 0, 1), last: S.finance || null, ledger: (S.ledger || []).slice(-15).reverse().map(l => ({ ...l, text: money(Math.abs(l.amount)), fundsText: money(l.funds) })),
       text: { funds: money(S.funds), payroll: money(pay), expected: money(expected), reserve: money(reserve) } };
   }
   function settleFinance() {                    // 시즌이 끝나면 수입·연봉 정산
     const me = myTeam(), pay = payroll(me), games = Math.max(1, me.w + me.l), pct = me.w / games;
     const champ = S.champion === me.name;
     const revenue = Math.round(pay * (0.6 + 0.8 * pct) * (champ ? 1.1 : 1) + 50000), net = revenue - pay;
-    S.funds += net;
+    fund(net, `${S.year} 시즌 결산 (수입 ${money(revenue)} − 연봉 ${money(pay)})`);
     S.finance = { year: S.year, revenue, payroll: pay, net, funds: S.funds, champ };
     pushArticle({ tag: '경영', title: `${shortTeam(me.name)}, ${S.year} 시즌 재정 결산 ${net >= 0 ? '흑자' : '적자'}`, sub: `수입 ${money(revenue)} · 연봉 ${money(pay)} · ${net >= 0 ? '+' : ''}${money(net)}`,
       body: `${me.name}${hasBatchim(me.name) ? '은' : '는'} ${S.year} 시즌 수입 ${money(revenue)}, 선수단 연봉 ${money(pay)}으로 ${money(Math.abs(net))} ${net >= 0 ? '흑자' : '적자'}를 기록했다. 구단 자금은 ${money(S.funds)}.` });
@@ -1176,14 +1181,14 @@ function createService(seed) {
       return [200, { haggle: 'fail', talk: t, talks: S.talks }];
     }
     if (S.funds < t.bonus) return [409, { error: `구단 자금이 모자랍니다 (계약금 ${money(t.bonus)} 필요, 보유 ${money(S.funds)}).` }];
-    S.funds -= t.bonus; p.salary = t.ask; p.contract = t.years; p.renewed = true;
+    fund(-t.bonus, `재계약 계약금 · ${p.name}`); p.salary = t.ask; p.contract = t.years; p.renewed = true;
     S.talks = S.talks.filter(x => x !== t);
     voice(p, `${t.years}년 동안 열심히 뛰겠습니다. 감사합니다!`, 'happy');
     dirty = true;
     return [200, { signed: p.name, talks: S.talks, funds: S.funds }];
   }
   function autoContracts() {                     // 다음 시즌이 시작될 때 남아 있는 협상은 자동 처리 (자금이 되면 요구대로 재계약, 아니면 결별)
-    [...(S.talks || [])].forEach(t => { const r = contractAct({ id: t.id, action: S.funds >= t.bonus ? 'accept' : 'leave' }); });
+    [...(S.talks || [])].forEach(t => { const r = contractAct({ id: t.id, action: S.funds >= t.bonus ? 'accept' : 'leave' }); if (r[0] === 200 && r[1].signed) S.ledger[S.ledger.length - 1].label += ' (자동 재계약)'; });
     S.talks = [];
   }
   // 스카우트: 의뢰비를 내면 조건에 맞는 선수를 발굴해 줌 (역대 선수와 연도별 선수까지)
@@ -1213,7 +1218,7 @@ function createService(seed) {
       if (!entry || have.has(bpk(base))) continue;
       have.add(bpk(base)); out.push(entry);
     }
-    if (free) S.scout.nextFree = S.day + cfg.freeEvery; else S.funds -= cfg.fee;
+    if (free) S.scout.nextFree = S.day + cfg.freeEvery; else fund(-cfg.fee, `스카우트 의뢰비 · ${cfg.name}`);
     S.found = [...out, ...(S.found || [])].slice(0, 24);
     dirty = true;
     return [200, { found: out.length, free: !!free, fee: free ? 0 : cfg.fee, funds: S.funds, scouts: scoutInfo() }];
@@ -1582,7 +1587,7 @@ function createService(seed) {
     const ask = salaryFor(base), bonus = bonusFor(ask);
     if (S.funds < bonus) return [409, { error: `구단 자금이 모자랍니다 (영입금액 ${money(bonus)} 필요, 보유 ${money(S.funds)}).` }];
     if (myTeam().roster.length >= ROSTER_MAX) return [409, { error: `로스터가 가득 찼습니다 (${ROSTER_MAX}명). 라인업 관리에서 선수를 방출하세요.` }];
-    S.funds -= bonus;
+    fund(-bonus, `영입금액 · ${base.name}`);
     base.salary = ask; base.contract = yearsFor(base); base.renewed = true;
     base.setFatigue(0);
     base.farm = firstTeam(myTeam()).length >= FIRST_MAX;           // 1군 정원이 차 있으면 2군으로
@@ -1603,7 +1608,7 @@ function createService(seed) {
     if (rest.filter(x => x.isPitcher).length < 5) return [409, { error: '투수가 5명보다 적어지면 선발 로테이션이 돌지 않습니다.' }];
     ensurePay(p);
     const penalty = p.contract > 1 ? Math.round(p.salary * 0.3 / 100) * 100 : 0;          // 계약이 남은 선수를 방출하면 위약금(연봉의 30%)
-    S.funds -= penalty;
+    if (penalty) fund(-penalty, `방출 위약금 · ${p.name}`);
     m.roster = rest;
     delete S.players[p.id];       // 기록(stats)은 남겨 둠
     delete p.morale; delete p.ageSet;
@@ -1616,7 +1621,7 @@ function createService(seed) {
     const pl = Object.values(S.players).map(p => [p.id, p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era, p.fatigue, p.first || 0, p.last || 0, p.most || '',
       p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookie ? 1 : 0, p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
     const teams = S.teams.map(t => ({ id: t.id, name: t.name, user: t.user, group: t.group, league: t.league, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak, roster: t.roster.map(p => p.id) }));
-    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], funds: S.funds || 0, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
+    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], funds: S.funds || 0, ledger: S.ledger || [], plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
       devReport: S.devReport || null, mode: S.mode, year: S.year, length: S.length, difficulty: S.difficulty, day: S.day, tp: S.tp, done: S.done, champion: S.champion,
       recent: S.recent, news: S.news, schedule: S.schedule, stats: S.stats, players: pl, teams };
   }
@@ -1637,7 +1642,7 @@ function createService(seed) {
       if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.bats = b.bats; p.throws = b.throws; p.en = b.en; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
     });
     const teams = o.teams.map(t => ({ group: '', league: o.league || 'KBO', ...t, roster: t.roster.map(id => players[id]).filter(Boolean) }));
-    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], funds: o.funds || 0, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
+    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], funds: o.funds || 0, ledger: o.ledger || [], plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
       voices: o.voices || [], trades: o.trades || [], draft: o.draft && o.draft.pool.every(r => DB_BY_ID.has(r[8] || r[0])) ? o.draft : null,   // 옛 가상 신인 드래프트 저장은 버림
       devReport: o.devReport || null, offers: o.offers || [], offerDay: o.offerDay || 0,
       mode: o.mode || 'current', year: o.year, length: o.length, difficulty: o.difficulty, day: o.day, tp: o.tp, done: o.done, champion: o.champion,
