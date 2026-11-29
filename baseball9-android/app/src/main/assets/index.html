@@ -35319,7 +35319,7 @@ function createService(seed) {
   function financeView() {
     const me = myTeam(), pay = payroll(me), avg = S.teams.reduce((a, t) => a + teamStrength(t), 0) / S.teams.length;
     const pct = clamp(0.5 + (teamStrength(me) - avg) / 50, 0.3, 0.7);                       // 전력 기준 기대 승률
-    const expected = Math.round(pay * (0.6 + 0.8 * pct) + 50000);                            // 시즌 기대수익
+    const expected = Math.round(pay * (0.8 + 0.8 * pct) + 50000);                            // 시즌 기대수익
     const reserve = S.funds + expected - pay;                                                 // 예비자금
     return { funds: S.funds, payroll: pay, expected, nextCost: pay, reserve, safe: clamp(reserve / Math.max(1, pay * 0.5), 0, 1), last: S.finance || null, ledger: (S.ledger || []).slice(-15).reverse().map(l => ({ ...l, text: money(Math.abs(l.amount)), fundsText: money(l.funds) })),
       text: { funds: money(S.funds), payroll: money(pay), expected: money(expected), reserve: money(reserve) } };
@@ -35327,7 +35327,7 @@ function createService(seed) {
   function settleFinance() {                    // 시즌이 끝나면 수입·연봉 정산
     const me = myTeam(), pay = payroll(me), games = Math.max(1, me.w + me.l), pct = me.w / games;
     const champ = S.champion === me.name;
-    const revenue = Math.round(pay * (0.6 + 0.8 * pct) * (champ ? 1.1 : 1) + 50000), net = revenue - pay;
+    const revenue = Math.round(pay * (0.8 + 0.8 * pct) * (champ ? 1.1 : 1) + 50000), net = revenue - pay;
     fund(net, `${S.year} 시즌 결산 (수입 ${money(revenue)} − 연봉 ${money(pay)})`);
     S.finance = { year: S.year, revenue, payroll: pay, net, funds: S.funds, champ };
     pushArticle({ tag: '경영', title: `${shortTeam(me.name)}, ${S.year} 시즌 재정 결산 ${net >= 0 ? '흑자' : '적자'}`, sub: `수입 ${money(revenue)} · 연봉 ${money(pay)} · ${net >= 0 ? '+' : ''}${money(net)}`,
