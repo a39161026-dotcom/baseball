@@ -6,7 +6,7 @@ const rtEl = id => document.getElementById(id);
 const RT = { view: () => 'retro', state: () => null, teamColor: () => '#456', rr: () => {}, H: 160, W: 0, off: null, og: null, anim: null, lastPT: null, gid: null, raf: 0, cheer: 0, lastFrame: 0, wallW: 0, wallY: null, stars: [] };
 
 // ── 투영: 필드 좌표(홈 (0,0), 1루 (1,1), 2루 (0,2), 중견수 벽 ≈ 4.2) → 화면 도트 좌표 ──
-const RT_HOME_Y = 138, SM = 1.2, bxw = 14, bxo = 7 * SM;
+const RT_HOME_Y = 138, SM = 1.0, bxw = 14, bxo = 7 * SM;
 function rtP(x, y, cx) { const sc = 1 / (1 + 0.18 * y); return { X: cx + x * 52 * sc, Y: RT_HOME_Y - 36 * y * sc, sc }; }
 const rtWallDepth = x => { const a = Math.abs(x); return a < 3.18 ? 4.2 - 0.1 * x * x : Math.max(0.2, 3.18 - (a - 3.18) * 1.1); };
 const RT_SPOTS = { P: [0, 0.95], C: [0, -0.55], '1B': [1.25, 1.05], '2B': [0.72, 1.75], SS: [-0.72, 1.75], '3B': [-1.25, 1.05], LF: [-2.2, 3.0], CF: [0, 3.3], RF: [2.2, 3.0] };
@@ -295,7 +295,7 @@ function rtFrame(cv, s, now) {
   const bh = ev ? ev.bh : ((s.cardB && s.cardB.bats === 'S') ? ((s.cardP && s.cardP.throws === 'L') ? 'R' : 'L') : ((s.cardB && s.cardB.bats) || 'R'));
   const ph = ev ? ev.ph : ((s.cardP && s.cardP.throws) || 'R');
   const batterName = ev ? ev.bn : (s.batter ? s.batter.name : '');
-  const draw = [];                                    // [깊이, 함수]
+  const draw = [], tags = [];                         // [깊이, 함수] / 이름표
   const add = (yy, fn) => draw.push([yy, fn]);
   const fielders = {};
   Object.keys(RT_SPOTS).forEach(k => { fielders[k] = { x: RT_SPOTS[k][0], y: RT_SPOTS[k][1], run: undefined, glove: true }; });
@@ -374,6 +374,7 @@ function rtFrame(cv, s, now) {
   Object.keys(fielders).forEach(k => {
     const f = fielders[k], p = rtP(f.x, f.y, cx), kk = p.sc * 1.2 * SM;
     add(p.Y, () => {
+      const nmTag = (s.defense || {})[k]; if (nmTag) tags.push({ x: p.X, y: p.Y - (k === 'C' ? 14 : 21) * kk, t: nmTag, c: defCol });
       const base = { shirt: defShirt, pants: '#cfd5e2', cap: defCap, skin: SKINS[(k.charCodeAt(0) + k.length) % 4], glove: [-5, -7] };
       if (k === 'C') {
         const mm = f.mitt || { X: cx, Y: RT_HOME_Y - 12 * SM };
@@ -408,6 +409,7 @@ function rtFrame(cv, s, now) {
   })();
   add(bp.Y + 1, () => {
     const kk = 1.25 * SM;
+    if (batterName) tags.push({ x: bp.X + bs * (bxo + bxw / 2 + 1), y: bp.Y - 25 * kk, t: batterName, c: offCol, hi: true });
     let th = -25 * Math.PI / 180, prog = 0, lean = 0;
     if (An) {
       if (An.swing) { const tau = rtClamp((t - An.swingStart) / An.swingDur, 0, 1); th = (-25 + 225 * tau) * Math.PI / 180; prog = rtClamp(tau * 1.7, 0, 1); lean = -bs * prog * 2.2; }
@@ -432,8 +434,8 @@ function rtFrame(cv, s, now) {
       if (t < sched.start + sched.per * sched.nb) return;     // 아직 달리는 중: 이동 스프라이트가 대신 보임
     }
     const p = rtP(RT_BASES[i + 1][0], RT_BASES[i + 1][1], cx), lead = Math.sin(now / 420 + i) * 0.5 + 0.6;
-    add(p.Y + 1, () => rtPerson(og, p.X + (i === 0 ? -3 : i === 2 ? 3 : 0) - lead, p.Y + 1, p.sc * 1.2 * SM,
-      { shirt: offCol, pants: '#e8ecf5', cap: offCol, helmet: true, skin: rtSkin(nm), crouch: 0.3, arms: [{ s: [-3, -9], h: [-4, -6] }, { s: [3, -9], h: [4, -6] }] }));
+    add(p.Y + 1, () => { tags.push({ x: p.X, y: p.Y - 21 * p.sc * SM * 1.2, t: nm, c: offCol, run: true }); rtPerson(og, p.X + (i === 0 ? -3 : i === 2 ? 3 : 0) - lead, p.Y + 1, p.sc * 1.2 * SM,
+      { shirt: offCol, pants: '#e8ecf5', cap: offCol, helmet: true, skin: rtSkin(nm), crouch: 0.3, arms: [{ s: [-3, -9], h: [-4, -6] }, { s: [3, -9], h: [4, -6] }] }); });
   });
 
   draw.sort((a, b) => a[0] - b[0]).forEach(d => d[1]());
@@ -462,7 +464,7 @@ function rtFrame(cv, s, now) {
       og.globalAlpha = 1;
     }
   }
-  return { bh, ph, batterName, ev, An };
+  return { bh, ph, batterName, ev, An, tags, bs, offCol, t };
 }
 
 function rtRunnerDraw(g, cx, dist, col, name, t) {
@@ -472,6 +474,37 @@ function rtRunnerDraw(g, cx, dist, col, name, t) {
 }
 
 // 캔버스에 그리기: 도트 장면 확대 + 글자 덧그림
+// 좌하단 타자 클로즈업 창 (원작의 작은 화면)
+function rtInset(g, info, s, now, w, h, dpr) {
+  if (!RT.in) { RT.in = document.createElement('canvas'); RT.in.width = 96; RT.in.height = 72; RT.ig = RT.in.getContext('2d'); }
+  const ig = RT.ig, An = info.An, t = info.t, bs = info.bs;
+  ig.imageSmoothingEnabled = false;
+  ig.fillStyle = '#1b2742'; ig.fillRect(0, 0, 96, 40);
+  for (let X = 0; X < 96; X += 3) for (let Y = 2; Y < 28; Y += 3) { const hv = rtHash(X, Y), pal = ['#e5484d', '#2f7de1', '#f2b134', '#e8ecf5', '#7ae582', '#b07ae5']; ig.globalAlpha = 0.45; ig.fillStyle = pal[hv % 6]; ig.fillRect(X, Y, 2, 2); }
+  ig.globalAlpha = 1; ig.fillStyle = '#1e5a32'; ig.fillRect(0, 28, 96, 6);
+  ig.fillStyle = '#3a8a3d'; ig.fillRect(0, 34, 96, 38);
+  ig.fillStyle = '#b88a56'; ig.beginPath(); ig.ellipse(48, 64, 46, 10, 0, 0, 7); ig.fill();
+  ig.fillStyle = '#fff'; ig.beginPath(); ig.moveTo(43, 60); ig.lineTo(53, 60); ig.lineTo(53, 63); ig.lineTo(48, 66); ig.lineTo(43, 63); ig.closePath(); ig.fill();
+  let th = -25 * Math.PI / 180, prog = 0, lean = 0;
+  if (An && An.swing) { const tau = rtClamp((t - An.swingStart) / An.swingDur, 0, 1); th = (-25 + 225 * tau) * Math.PI / 180; prog = rtClamp(tau * 1.7, 0, 1); lean = -bs * prog * 2.2; }
+  else if (!An) th = (-25 + Math.sin(now / 500) * 4) * Math.PI / 180;
+  const L = 16, hx = bs * 4 - bs * 9 * prog, hy = -12 - (1 - prog), k = 2.5;
+  const tip = [hx - bs * Math.sin(th) * L, hy - Math.cos(th) * L], name = info.batterName;
+  rtPerson(ig, 48 + bs * 16, 68, k, { shirt: info.offCol, pants: '#e8ecf5', cap: info.offCol, helmet: true, skin: rtSkin(name), lean, crouch: 0.2,
+    arms: [{ s: [bs * 2, -9], h: [hx, hy] }, { s: [-bs * 2, -9], h: [hx, hy] }], bat: { from: [hx, hy], to: tip } });
+  if (An) {                                           // 공: 투수 쪽(위)에서 날아와 맞거나 포수 미트로
+    const e = An.ev, f = rtClamp((t - An.wind) / (An.tc - An.wind), 0, 1);
+    if (t >= An.wind && t < An.tc + 1) { const zx = 48 + e.x * 6, zy = 46 - e.y * 6; rtBallSprite(ig, 48 + (zx - 48) * f, 6 + (zy - 6) * f, Math.round(2 + 3 * f)); }
+    else if (t >= An.tc && An.res) { const q = rtClamp((t - An.tc) / (500 * An.ts), 0, 1); rtBallSprite(ig, 48 + (-bs) * 8 + (-bs) * 60 * q * -1 * -1, 46 - 40 * q * (An.res === 'GO' || An.res === 'DP' ? 0.1 : 1), 4); }
+  }
+  const iw = Math.round(Math.min(w * 0.23, 190)), ih = Math.round(iw * 0.75), x0 = 10, y0 = h - ih - 10;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.imageSmoothingEnabled = false;
+  g.drawImage(RT.in, 0, 0, 96, 72, Math.round(x0 * dpr), Math.round(y0 * dpr), Math.round(iw * dpr), Math.round(ih * dpr));
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(x0, y0, iw, ih);
+  g.fillStyle = 'rgba(10,18,36,.8)'; g.fillRect(x0, y0, iw, 16); g.fillStyle = '#fff'; g.font = 'bold 11px sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.fillText(`🏏 ${name || '-'} (${info.bs < 0 ? '우타석' : '좌타석'})`, x0 + 6, y0 + 8.5);
+}
 function retroPaint(cv, s, now) {
   const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
   const dpr = window.devicePixelRatio || 1;
@@ -484,6 +517,18 @@ function retroPaint(cv, s, now) {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const A = RT.anim;
   if (A) rtApplyCheer(A, now - A.t0);
+  // 이름표 (원작 야구9단처럼 선수 위치마다)
+  const sx = w / RT.W, sy = h / RT.H, small = w < 520;
+  g.font = `bold ${small ? 10 : 11}px "Malgun Gothic", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  info.tags.forEach(tg => {
+    const tw = g.measureText(tg.t).width + 8, x = tg.x * sx, y = tg.y * sy;
+    g.fillStyle = tg.hi ? '#fff' : tg.run ? 'rgba(242,177,52,.95)' : 'rgba(10,18,36,.72)';
+    RT.rr(g, x - tw / 2, y - 8, tw, 16, 8); g.fill();
+    g.strokeStyle = tg.c; g.lineWidth = 1.5; g.stroke();
+    g.fillStyle = tg.hi || tg.run ? '#111' : '#fff'; g.fillText(tg.t, x, y + 0.5);
+  });
+  rtInset(g, info, s, now, w, h, dpr);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
   // HUD
   const handKo = (b, t) => `${t === 'L' ? '좌투' : '우투'}${b === 'L' ? '좌타' : b === 'S' ? '양타' : '우타'}`;
   const batHand = s.cardB ? s.cardB.bats : 'R', pitHand = s.cardP ? s.cardP.throws : 'R';
@@ -491,11 +536,9 @@ function retroPaint(cv, s, now) {
   const hud = (txt, y, col) => { g.font = 'bold 12px sans-serif'; const tw = g.measureText(txt).width + 12; g.fillStyle = 'rgba(8,14,30,.72)'; RT.rr(g, 8, y - 10, tw, 20, 6); g.fill(); g.fillStyle = col; g.fillText(txt, 14, y + 0.5); };
   if (A) {
     hud(`투수 ${A.ev.pn} · ${A.ev.ph === 'L' ? '좌투' : '우투'}  ${A.ev.type} ${A.ev.speed}km/h`, 16, '#ffd9a8');
-    hud(`타자 ${A.ev.bn} · ${A.ev.bh === 'L' ? '좌타석' : '우타석'}`, 38, '#bfe0ff');
   } else {
     const pit = s.top ? s.oppPitcher : s.myPitcher;
     hud(`투수 ${pit ? pit.name : '-'} · ${pitHand === 'L' ? '좌투' : '우투'}`, 16, '#ffd9a8');
-    hud(`타자 ${s.batterNo}번 ${s.batter ? s.batter.name : '-'} · ${batHand === 'L' ? '좌타' : batHand === 'S' ? '양타' : '우타'}`, 38, '#bfe0ff');
   }
   // 배너
   if (A && A.banner) {
