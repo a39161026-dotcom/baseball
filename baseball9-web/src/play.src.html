@@ -458,6 +458,7 @@
         <div class="panel ltd" id="ltDetail"></div>
       </div>
       <label class="lbl" id="rotRow" style="display:flex;align-items:center;gap:8px;margin-top:10px"><input type="checkbox" id="rotChk"> 선발 자동 로테이션 (끄면 내가 지정한 선발 투수가 계속 나옵니다)</label>
+      <label class="lbl" id="subsRow" style="display:flex;align-items:center;gap:8px;margin-top:6px"><input type="checkbox" id="subsChk"> 대타·대주자·대수비 자동 (코치가 접전·경기 후반에 판단해 교체합니다)</label>
       <p class="muted" id="starterWarn" style="margin:6px 0 0"></p>
       <div class="row" style="margin-top:12px">
         <button class="gold" id="btnStart">▶ 경기 시작</button>
@@ -514,6 +515,7 @@
       <div class="group">
         <button class="order" id="btnBunt">🥎 번트</button>
         <button class="order" id="btnIbb">🚫 고의4구</button>
+        <button class="order" id="btnAutoSubs">🤖 대타·대수비 자동</button>
         <div class="order-item full"><select id="stealBase" aria-label="도루 주자"></select><button class="order" id="btnSteal">🏃 도루</button></div>
         <div class="order-item full"><select id="pinchSel" aria-label="벤치 선수"></select><button class="order" id="btnPinchHit">🔁 대타</button></div>
         <div class="order-item full"><select id="pinchRunBase" aria-label="대주자 교체할 주자"></select><button class="order" id="btnPinchRun">🏃 대주자</button></div>
@@ -948,8 +950,8 @@
 
   // ── 경기 준비 ──
   const POS_KO = { C: '포수', '1B': '1루수', '2B': '2루수', '3B': '3루수', SS: '유격수', LF: '좌익수', CF: '중견수', RF: '우익수', DH: '지명타자' };
-  let selPlayer = null, starterId = null, setupKind = 'season', manualPos = {}, rotation = false;
-  function savePlan() { if (setupKind !== 'season') return; try { api('POST', '/api/plan', { lineup: manualLineup, positions: manualPos, starter: starterId, rotation }); save(); } catch (e) { /* 저장 실패는 무시 */ } }
+  let selPlayer = null, starterId = null, setupKind = 'season', manualPos = {}, rotation = false, autoSubs = true;
+  function savePlan() { if (setupKind !== 'season') return; try { api('POST', '/api/plan', { lineup: manualLineup, positions: manualPos, starter: starterId, rotation, autoSubs }); save(); } catch (e) { /* 저장 실패는 무시 */ } }
   function openSetup(kind) {                 // 올스타·국가대표 경기도 라인업 관리 화면을 거침
     try { api('POST', '/api/setup', { kind }); } catch (e) { toast(e.message); return; }
     setupKind = kind; manualLineup = null; manualPos = {}; starterId = null; selPlayer = null;
@@ -975,7 +977,7 @@
     const farmers = league.roster.filter(p => p.farm);
     if (setupKind === 'season' && league.plan) {              // 내 라인업 계획은 서버에 저장돼 있어서 자동으로 바뀌지 않음 (빠진 선수만 교체됨)
       if (!manualLineup || manualLineup.some(id => !hitters.find(p => p.id === id))) { manualLineup = [...league.plan.lineup]; manualPos = { ...league.plan.positions }; starterId = league.plan.starter; }
-      rotation = !!league.plan.rotation;
+      rotation = !!league.plan.rotation; autoSubs = league.plan.autoSubs !== false;
       if (rotation) starterId = league.plan.starter;                  // 자동 로테이션 모드: 오늘 자동으로 정해진 선발
     }
     if (!manualLineup || manualLineup.some(id => !hitters.find(p => p.id === id))) { manualLineup = positionalLineup(hitters).map(p => p.id); manualPos = {}; }
@@ -999,7 +1001,7 @@
     const lack = Object.keys(want).filter(pos => have(pos) < want[pos]).map(pos => have(pos) === 0 ? `${labels[pos]} 없음` : `${labels[pos]} ${have(pos)}/${want[pos]}명`);
     const extra = Object.keys(want).reduce((a, pos) => a + Math.max(0, have(pos) - want[pos]), 0);
     $('lineupWarn').textContent = lack.length || extra > 1 ? `⚠ 포지션 불균형: ${lack.join(' · ') || '같은 포지션 중복'} — 선수를 눌러 교체하거나 "포지션 맞춰 자동 구성"을 누르세요. (수비 위치는 표에서 직접 바꿀 수 있습니다)` : '✔ 포지션이 맞습니다 (포수·내야 4·외야 3 + 지명타자).';
-    $('rotRow').hidden = setupKind !== 'season'; $('rotChk').checked = rotation;
+    $('rotRow').hidden = setupKind !== 'season'; $('rotChk').checked = rotation; $('subsRow').hidden = setupKind !== 'season'; $('subsChk').checked = autoSubs;
     const sp = byId(starterId);
     $('starterWarn').textContent = setupKind === 'season' && sp && sp.fatigue >= 50 ? `⚠ 선발 ${sp.name}의 피로가 ${sp.fatigue}%입니다. 피로가 높으면 능력이 떨어집니다 — 다른 선발을 지정하거나 자동 로테이션을 켜세요.` : '';
     // 클릭: 선택 → 다른 선수 클릭 시 교체
@@ -1062,6 +1064,7 @@
     }
   }
   function mkBtn(text, fn) { const b = document.createElement('button'); b.className = 'sm'; b.textContent = text; b.onclick = fn; return b; }
+  $('subsChk').onchange = () => { autoSubs = $('subsChk').checked; savePlan(); };
   $('rotChk').onchange = () => { rotation = $('rotChk').checked; savePlan(); renderSetup(); };
   $('btnAutoLineup').onclick = () => { manualLineup = null; manualPos = {}; selPlayer = null; if (setupKind === 'season') { try { api('POST', '/api/plan', { auto: true }); save(); } catch (e) { toast(e.message); } } renderSetup(); };
 
@@ -1135,6 +1138,7 @@
     render();
   }
   $('btnBunt').onclick = () => order({ type: 'bunt' });
+  $('btnAutoSubs').onclick = () => order({ type: 'auto_subs', on: !(state && state.autoSubs) });
   $('btnSteal').onclick = () => order({ type: 'steal', base: Number($('stealBase').value) });
   $('btnPinchHit').onclick = () => order({ type: 'pinch_hit', id: $('pinchSel').value });
   $('btnPinchRun').onclick = () => order({ type: 'pinch_run', base: Number($('pinchRunBase').value), id: $('pinchSel').value });
@@ -1210,6 +1214,7 @@
     const over = s.done, atk = s.top;
     ['btnOne', 'btnAtBat', 'btnInning', 'btnAuto', 'btnGame'].forEach(id => { $(id).disabled = over; });
     $('btnBunt').disabled = over || !s.canBunt;
+    $('btnAutoSubs').textContent = `🤖 대타·대수비 자동: ${s.autoSubs ? '켜짐' : '꺼짐'}`; $('btnAutoSubs').classList.toggle('on', !!s.autoSubs); $('btnAutoSubs').disabled = over;
     $('btnIbb').disabled = over || !s.canIbb;
     fillSelect($('stealBase'), s.stealable.map((b, i) => [b, s.stealOdds ? s.stealOdds[i] : null]), x => x[0], x => `${x[0] + 1}루 주자 ${s.runners[x[0]] || ''} → ${x[0] + 2}루${x[1] !== null ? ` · 성공률 ${x[1]}%` : ''}`, false, '도루할 주자 없음');
     $('stealBase').disabled = $('btnSteal').disabled = over || !s.stealable.length;

@@ -866,3 +866,37 @@ test('내 라인업은 자동으로 바뀌지 않음: 타순·수비 위치·선
   svc.dispatch('POST', '/api/plan', { auto: true });
   assert.strictEqual(svc.dispatch('GET', '/api/league').payload.plan.lineup.length, 9);
 });
+
+test('대타·대주자·대수비 자동(코치): 접전 후반에 알아서 교체, 끄면 하지 않음', () => {
+  const mk = (n, pos, ovr, spd) => { const p = new Player(n, pos, 'KBO', 28, ovr, ovr, 0, 1, '', 2026); p.sub = [60, 60, 60, spd]; p.id = n; return p; };
+  const build = () => {
+    const gs = new GameState('우리', '상대');
+    const starters = [mk('H1', 'C', 70, 50), mk('H2', '1B', 70, 50), mk('H3', '2B', 70, 50), mk('H4', '3B', 70, 50), mk('H5', 'SS', 70, 50), mk('H6', 'OF', 70, 50), mk('H7', 'OF', 50, 30), mk('H8', 'OF', 70, 50), mk('H9', 'DH', 55, 20)];
+    const bench = [mk('B1', 'OF', 80, 90), mk('B2', 'C', 60, 40)];            // B1: 타격도 좋고 발도 빠른 외야수
+    const pit = [mk('P1', 'SP', 70, 50), mk('P2', 'RP', 70, 50)];
+    gs.mine.lineup = starters; gs.mine.roster = [...starters, ...bench, ...pit]; gs.mine.pitcher = pit[0];
+    const ts = starters.map(p => mk('T' + p.name, p.pos, 70, 50));
+    gs.theirs.lineup = ts; gs.theirs.roster = [...ts, ...pit.map(p => mk('O' + p.name, p.pos, 70, 50))]; gs.theirs.pitcher = gs.theirs.roster[gs.theirs.roster.length - 2];
+    return gs;
+  };
+  const run = on => {
+    const gs = build(), e = new GameEngine(gs, { seed: 7 });
+    e.autoBenchMine = on; gs.inning = 8; gs.top = true; gs.mine.score = 3; gs.theirs.score = 3;       // 8회초 동점
+    gs.runners[0] = gs.mine.lineup[6];                                                                      // 1루에 발 느린 H7
+    return { e, gs };
+  };
+  // 켜짐: 대주자(H7→B1) 또는 대타가 일어남
+  let { e, gs } = run(true);
+  e.atBatFresh = true;
+  const before = gs.mine.lineup.map(p => p.name).join();
+  const stepRes = e.step();
+  const after = gs.mine.lineup.map(p => p.name).join();
+  assert.notStrictEqual(before, after, '코치가 교체함');
+  assert.ok(stepRes.lines.some(l => /대주자|대타|대수비/.test(l[1])), '교체 로그');
+  // 꺼짐: 우리 팀은 교체 없음 (사용자가 직접 지시해야 함)
+  ({ e, gs } = run(false));
+  e.atBatFresh = true;
+  const b2 = gs.mine.lineup.map(p => p.name).join();
+  e.step();
+  assert.strictEqual(gs.mine.lineup.map(p => p.name).join(), b2, '꺼져 있으면 자동 교체 없음');
+});

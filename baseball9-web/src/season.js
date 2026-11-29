@@ -217,7 +217,8 @@ function createService(seed) {
     return { lineup: lineup.length === 9 ? lineup : null, starter, positions: P.positions || {} };
   }
   function savePlan(body) {
-    const P = S.plan = S.plan || { lineup: null, positions: {}, starter: null, rotation: false }, hit = hitters(myTeam());
+    const P = S.plan = S.plan || { lineup: null, positions: {}, starter: null, rotation: false, autoSubs: true }, hit = hitters(myTeam());
+    if (body.autoSubs !== undefined) P.autoSubs = !!body.autoSubs;
     if (body.auto) { P.lineup = autoLineup(myTeam()).map(p => p.id); P.positions = {}; }                  // '포지션 맞춰 자동 구성'
     if (Array.isArray(body.lineup) && body.lineup.length === 9 && body.lineup.every(id => hit.some(p => p.id === id))) P.lineup = [...body.lineup];
     if (body.positions) P.positions = cleanPositions(body.positions);
@@ -227,7 +228,7 @@ function createService(seed) {
   }
   function planView() {
     const u = userPlan(), P = S.plan;
-    return { lineup: (u.lineup || []).map(p => p.id), positions: P.positions || {}, starter: u.starter ? u.starter.id : null, rotation: !!P.rotation };
+    return { lineup: (u.lineup || []).map(p => p.id), positions: P.positions || {}, starter: u.starter ? u.starter.id : null, rotation: !!P.rotation, autoSubs: P.autoSubs !== false };
   }
   function buildGame(homeT, awayT, { lineup, starter, difficulty } = {}) {
     // 엔진에서는 항상 "mine"=먼저 공격(초), "theirs"=나중 공격(말). 사용자 팀은 언제나 mine.
@@ -533,7 +534,7 @@ function createService(seed) {
       stealable: e.stealableBases(), stealOdds: e.stealableBases().map(b => Math.round(e.stealProb(gs.runners[b], b) * 100)), canBunt: e.canBunt(), canIbb: e.canIbb(),
       bench: gs.top && !gs.done ? mine.bench().map(p => pdict(p)) : [],
       bullpen: !gs.top && !gs.done ? mine.bullpen().map(p => pdict(p)) : [],
-      pitchCall: e.pitchCall, pitchCalls: Object.entries(PITCH_CALLS).map(([id, label]) => ({ id, label })),
+      autoSubs: e.autoMine || e.autoBenchMine, pitchCall: e.pitchCall, pitchCalls: Object.entries(PITCH_CALLS).map(([id, label]) => ({ id, label })),
       record: { wins: myTeam().w, losses: myTeam().l }, defending: gs.defense().name,
       day: S.day, length: S.length, kind: g.kind || 'season', title: g.title || '',
     };
@@ -583,6 +584,7 @@ function createService(seed) {
         if (!allStarDue()) return [409, { error: '지금은 올스타전이 없습니다.' }];
         const sq = allStarSquads();
         engine = buildGame(sq.mine, sq.theirs, lineupFrom(sq.mine, body));
+        engine.autoBenchMine = true;
         title = '⭐ 올스타전';
       } else {
         const I = S.intl;
@@ -590,6 +592,7 @@ function createService(seed) {
         if (!opp) return [409, { error: '지휘할 국가대표 경기가 없습니다.' }];
         const mineT = intlTeamObj(I.mine);
         engine = buildGame(mineT, intlTeamObj(opp), lineupFrom(mineT, body));
+        engine.autoBenchMine = true;
         title = `🌏 국가대표 ${intlStageLabel(I)}`;
       }
       games.clear();
@@ -611,6 +614,7 @@ function createService(seed) {
     const starter = body.starter ? m.roster.find(p => p.id === body.starter && p.isPitcher) : userPlan().starter;
     games.clear();                                   // 하루에 진행 중인 경기는 하나
     const engine = buildGame(m, opp, { lineup, starter, difficulty: S.difficulty });
+    engine.autoBenchMine = (S.plan || {}).autoSubs !== false;            // 대타·대수비 자동(코치): 기본 켜짐
     const g = { id: newId() + newId(), engine, finished: false, kind: 'season', title: `${S.day + 1}일차 정규시즌`, positions: cleanPositions(body.positions && Object.keys(body.positions).length ? body.positions : (S.plan || {}).positions) };
     games.set(g.id, g);
     return [200, { state: stateDict(g), lines: linesOut(engine.drainQueue()) }];
@@ -654,6 +658,7 @@ function createService(seed) {
       case 'pinch_run': { const s = find(body.id); ok = !!s && e.requestPinchRun(Number(body.base), s); break; }
       case 'pitcher': { const n = find(body.id); ok = !!n && e.requestPitcherChange(n); break; }
       case 'pitch_call': ok = e.setPitchCall(body.call); break;
+      case 'auto_subs': e.autoBenchMine = !!body.on; (S.plan = S.plan || {}).autoSubs = !!body.on; ok = true; break;
       default: return [400, { error: '알 수 없는 지시입니다.' }];
     }
     const lines = e.drainQueue();

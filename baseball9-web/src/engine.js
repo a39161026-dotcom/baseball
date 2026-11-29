@@ -191,6 +191,8 @@ class GameEngine {
     this.plate = []; this.plateKey = '';      // 현재(또는 직전) 타석의 투구 기록
     this.bat = new Map();      // 선수 id -> 이번 경기 타격 기록
     this.autoMine = false;     // true 면 우리 팀 투수 교체도 코치(AI)가 판단
+    this.autoBenchMine = false;    // true 면 우리 팀 대타·대주자·대수비도 코치가 판단 (autoMine 이면 항상)
+    this.subCount = { mine: 0, theirs: 0 }; this.defSubKey = { mine: '', theirs: '' };
     const { mine, theirs } = gs;
     mine.lineup.forEach(p => p.setHp(Math.max(40, 100 - p.fatigue)));
     if (!mine.pitcher) mine.pitcher = fallbackPitcher();
@@ -250,6 +252,7 @@ class GameEngine {
     const off = gs.offense(), dfn = gs.defense();
     const mineBat = gs.top;
 
+    if (this.atBatFresh) { this.autoBench(r, gs.defense(), false); this.autoBench(r, off, true); }          // 코치의 대수비 → 대타·대주자 판단
     if (this.atBatFresh && mineBat) this.aiPitcherCheck(r, gs.theirs);
     if (this.atBatFresh && !mineBat && this.autoMine) this.aiPitcherCheck(r, gs.mine);
     if (this.atBatFresh) r.add('NEUTRAL', C.atBatIntro(gs, off.currentBatter(), dfn.pitcher, mineBat));
@@ -642,6 +645,56 @@ class GameEngine {
 
   endGame(r) { this.gs.done = true; r.gameOver = true; r.add('END', C.gameEnd(this.gs)); }
 
+  // ── 코치의 대타·대주자·대수비 판단 (AI 팀은 항상, 우리 팀은 '대타·대수비 자동'을 켰을 때) ──
+  coachOn(t) { return t === this.gs.mine ? (this.autoMine || this.autoBenchMine) : true; }
+  glove(p) { return this.speedOf(p) * 0.6 + p.ovr * 0.4; }           // 수비 능력치가 없어 주력·능력치로 수비 기여를 어림
+  autoBench(r, t, batting) {
+    const gs = this.gs, side = t === gs.mine ? 'mine' : 'theirs';
+    if (gs.done || !this.coachOn(t) || this.subCount[side] >= 4) return;
+    const bench = t.bench().filter(p => p.fatigue < 60);
+    if (!bench.length) return;
+    const lead = (t === gs.mine ? 1 : -1) * (gs.mine.score - gs.theirs.score);           // 이 팀 기준 점수차 (+면 앞섬)
+    if (!batting) {                                                                       // 대수비: 8회 이후 근소하게 앞설 때 수비 강화
+      const key = gs.inning + (gs.top ? 't' : 'b');
+      if (gs.inning < 8 || lead < 1 || lead > 3 || this.defSubKey[side] === key || t.currentSlot < 0) return;
+      this.defSubKey[side] = key;
+      const field = t.lineup.filter(p => p.pos !== 'DH' && !p.isPitcher).sort((a, b) => this.glove(a) - this.glove(b));
+      for (const weak of field) {
+        const sub = bench.filter(b => b.pos === weak.pos).sort((a, b) => this.glove(b) - this.glove(a))[0];
+        if (sub && this.glove(sub) >= this.glove(weak) + 8 && sub.effOvr >= weak.effOvr - 18) {
+          t.lineup[t.lineup.indexOf(weak)] = sub; this.subCount[side]++;
+          r.add('MANAGER', `🛡 ${side === 'mine' ? '코치 판단 ' : ''}대수비: ${C.nm(weak)} → ${C.nm(sub)} (${weak.pos}, 리드를 지키는 수비)`);
+          break;
+        }
+      }
+      return;
+    }
+    if (gs.inning < 6) return;
+    const cur = t.currentBatter();
+    if (!cur || cur.isPitcher) return;
+    const scoring = !!(gs.runners[1] || gs.runners[2]);
+    // 대주자: 8회 이후 동점·1점차 열세에서 발 느린 주자를 빠른 대주자로
+    if (gs.inning >= 8 && lead <= 0 && lead >= -2 && gs.outs < 2) {
+      for (const base of [1, 0]) {
+        const run = gs.runners[base];
+        if (!run || this.speedOf(run) > 50) continue;
+        const sub = bench.filter(b => this.speedOf(b) >= 65 && b.effOvr >= run.effOvr - 15).sort((a, b) => this.speedOf(b) - this.speedOf(a))[0];
+        const idx = t.lineup.indexOf(run);
+        if (sub && idx >= 0) {
+          t.lineup[idx] = sub; gs.runners[base] = sub; this.subCount[side]++;
+          r.add('MANAGER', `🏃 ${side === 'mine' ? '코치 판단 ' : ''}대주자: ${C.nm(run)} → ${C.nm(sub)} (${base + 1}루)`);
+          return;
+        }
+      }
+    }
+    // 대타: 6회 이후 접전(±3점)에서 벤치에 눈에 띄게 나은 타자가 있으면 (득점권이면 문턱을 낮춤)
+    if (Math.abs(lead) > 3) return;
+    const best = bench.filter(b => !b.isPitcher).sort((a, b) => b.effOvr - a.effOvr)[0];
+    if (best && best.effOvr - cur.effOvr >= (scoring ? 7 : 10)) {
+      t.lineup[t.currentSlot] = best; this.subCount[side]++;
+      r.add('MANAGER', `🔁 ${side === 'mine' ? '코치 판단 ' : ''}대타: ${C.nm(cur)} → ${C.nm(best)}`);
+    }
+  }
   aiPitcherCheck(r, t) {
     const p = t.pitcher, line = t.currentLine();
     if (!p || !line) return;
