@@ -545,11 +545,19 @@ class GameEngine {
     r.add('OUT', C.strikeout(this.rng, batter, called));
   }
 
+  // 도루 성공 확률: 주자의 주력·능력치 vs 수비 쪽 포수·투수 능력치, 3루 도루는 더 어려움 (빠른 주자도 최대 88%)
+  stealProb(runner, frm) {
+    const dfn = this.gs.defense(), catcher = dfn.lineup.find(q => q.pos === 'C');
+    const cOvr = catcher ? catcher.effOvr : 60, pOvr = dfn.pitcher ? this.pitcherEff(dfn.pitcher) : 60;
+    let p = 0.60 + (runner.effOvr - 60) * 0.003 + (this.speedOf(runner) - 50) * 0.0065 - (cOvr - 60) * 0.004 - (pOvr - 60) * 0.0025;
+    if (frm === 1) p -= 0.08;
+    return clamp(p, 0.22, 0.88);
+  }
   attemptSteal(r, off, dfn, frm) {
     const rn = this.gs.runners, to = frm + 1;
     if (frm < 0 || frm > 1 || !rn[frm] || rn[to]) return;
     const runner = rn[frm];
-    const p = clamp(0.50 + (runner.effOvr - 60) * 0.006 + (this.speedOf(runner) - 50) * 0.008, 0.30, 0.95);   // 도루: 주력 중심
+    const p = this.stealProb(runner, frm);
     rn[frm] = null;
     if (this.rng.random() < p) { rn[to] = runner; this.stat(runner).sb++; r.add('STEAL', C.stealSafe(runner, to + 1)); }
     else { this.addOuts(dfn, 1); this.stat(runner).cs++; r.add('STEAL', C.stealOut(runner)); }

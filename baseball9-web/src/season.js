@@ -495,7 +495,7 @@ function createService(seed) {
       myPitcher: mine.pitcher ? pdict(mine.pitcher, mine.currentLine()) : null,
       oppPitcher: theirs.pitcher ? pdict(theirs.pitcher, theirs.currentLine()) : null,
       needsDecision: needs, decisionKind: needs ? (gs.top ? 'offense' : 'defense') : null,
-      stealable: e.stealableBases(), canBunt: e.canBunt(), canIbb: e.canIbb(),
+      stealable: e.stealableBases(), stealOdds: e.stealableBases().map(b => Math.round(e.stealProb(gs.runners[b], b) * 100)), canBunt: e.canBunt(), canIbb: e.canIbb(),
       bench: gs.top && !gs.done ? mine.bench().map(p => pdict(p)) : [],
       bullpen: !gs.top && !gs.done ? mine.bullpen().map(p => pdict(p)) : [],
       pitchCall: e.pitchCall, pitchCalls: Object.entries(PITCH_CALLS).map(([id, label]) => ({ id, label })),

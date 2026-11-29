@@ -804,3 +804,25 @@ test('경영: 연봉·구단 자금, 시즌 정산, FA 마켓, 스카우트, 계
   assert.ok(svc2.importState(JSON.parse(JSON.stringify(svc.exportState()))));
   assert.strictEqual(svc2.state.funds, svc.state.funds);
 });
+
+test('도루: 성공 확률은 주자·포수·투수·베이스에 따라 달라지고 실패도 일어남', () => {
+  const svc = createService(99);
+  svc.dispatch('POST', '/api/season/new', { league: 'KBO', length: 72, team: '삼성라이온즈' });
+  const mk = (n, pos, ovr, spd) => { const p = new Player(n, pos, 'KBO', 27, ovr, ovr, 0, 1, '', 2026); p.sub = [60, 60, 60, spd]; p.id = n; return p; };
+  const gs = new GameState('A', 'B'), runner = mk('빠름', 'OF', 80, 95), slow = mk('느림', 'OF', 60, 30);
+  const weakC = mk('약포', 'C', 50, 50), strongC = mk('강포', 'C', 85, 50), ace = mk('에이스', 'SP', 90, 50), scrub = mk('약투', 'SP', 55, 50);
+  gs.theirs.lineup = [weakC]; gs.theirs.pitcher = scrub; gs.mine.lineup = [runner]; gs.mine.pitcher = mk('우리투수', 'SP', 70, 50);
+  const e = new GameEngine(gs, { seed: 1 });
+  const pFast = e.stealProb(runner, 0), pSlow = e.stealProb(slow, 0);
+  assert.ok(pFast > pSlow + 0.2, '빠른 주자가 훨씬 유리');
+  assert.ok(pFast <= 0.88 && pSlow >= 0.22, '상한 88%·하한 22%');
+  gs.theirs.lineup = [strongC]; gs.theirs.pitcher = ace;
+  assert.ok(e.stealProb(runner, 0) < pFast - 0.1, '강한 포수·에이스면 성공 확률이 크게 떨어짐');
+  assert.ok(e.stealProb(runner, 1) < e.stealProb(runner, 0), '3루 도루가 더 어려움');
+  // 시즌 전체: 성공률이 100%가 아니고 현실적인 범위
+  svc.dispatch('POST', '/api/season/quick', { days: 40 });
+  let sb = 0, cs = 0; Object.values(svc.state.stats).forEach(s => { if (s.bat) { sb += s.bat.sb || 0; cs += s.bat.cs || 0; } });
+  assert.ok(sb > 20 && cs > 10, `도루 성공 ${sb} 실패 ${cs}`);
+  const rate = sb / (sb + cs);
+  assert.ok(rate > 0.55 && rate < 0.85, '도루 성공률 ' + rate.toFixed(2));
+});

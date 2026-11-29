@@ -33793,11 +33793,19 @@ class GameEngine {
     r.add('OUT', C.strikeout(this.rng, batter, called));
   }
 
+  // 도루 성공 확률: 주자의 주력·능력치 vs 수비 쪽 포수·투수 능력치, 3루 도루는 더 어려움 (빠른 주자도 최대 88%)
+  stealProb(runner, frm) {
+    const dfn = this.gs.defense(), catcher = dfn.lineup.find(q => q.pos === 'C');
+    const cOvr = catcher ? catcher.effOvr : 60, pOvr = dfn.pitcher ? this.pitcherEff(dfn.pitcher) : 60;
+    let p = 0.60 + (runner.effOvr - 60) * 0.003 + (this.speedOf(runner) - 50) * 0.0065 - (cOvr - 60) * 0.004 - (pOvr - 60) * 0.0025;
+    if (frm === 1) p -= 0.08;
+    return clamp(p, 0.22, 0.88);
+  }
   attemptSteal(r, off, dfn, frm) {
     const rn = this.gs.runners, to = frm + 1;
     if (frm < 0 || frm > 1 || !rn[frm] || rn[to]) return;
     const runner = rn[frm];
-    const p = clamp(0.50 + (runner.effOvr - 60) * 0.006 + (this.speedOf(runner) - 50) * 0.008, 0.30, 0.95);   // 도루: 주력 중심
+    const p = this.stealProb(runner, frm);
     rn[frm] = null;
     if (this.rng.random() < p) { rn[to] = runner; this.stat(runner).sb++; r.add('STEAL', C.stealSafe(runner, to + 1)); }
     else { this.addOuts(dfn, 1); this.stat(runner).cs++; r.add('STEAL', C.stealOut(runner)); }
@@ -34599,7 +34607,7 @@ function createService(seed) {
       myPitcher: mine.pitcher ? pdict(mine.pitcher, mine.currentLine()) : null,
       oppPitcher: theirs.pitcher ? pdict(theirs.pitcher, theirs.currentLine()) : null,
       needsDecision: needs, decisionKind: needs ? (gs.top ? 'offense' : 'defense') : null,
-      stealable: e.stealableBases(), canBunt: e.canBunt(), canIbb: e.canIbb(),
+      stealable: e.stealableBases(), stealOdds: e.stealableBases().map(b => Math.round(e.stealProb(gs.runners[b], b) * 100)), canBunt: e.canBunt(), canIbb: e.canIbb(),
       bench: gs.top && !gs.done ? mine.bench().map(p => pdict(p)) : [],
       bullpen: !gs.top && !gs.done ? mine.bullpen().map(p => pdict(p)) : [],
       pitchCall: e.pitchCall, pitchCalls: Object.entries(PITCH_CALLS).map(([id, label]) => ({ id, label })),
@@ -36246,7 +36254,7 @@ function createService(seed) {
     ['btnOne', 'btnAtBat', 'btnInning', 'btnAuto', 'btnGame'].forEach(id => { $(id).disabled = over; });
     $('btnBunt').disabled = over || !s.canBunt;
     $('btnIbb').disabled = over || !s.canIbb;
-    fillSelect($('stealBase'), s.stealable, b => b, b => `${b + 1}루 주자 → ${b + 2}루`, false, '도루할 주자 없음');
+    fillSelect($('stealBase'), s.stealable.map((b, i) => [b, s.stealOdds ? s.stealOdds[i] : null]), x => x[0], x => `${x[0] + 1}루 주자 ${s.runners[x[0]] || ''} → ${x[0] + 2}루${x[1] !== null ? ` · 성공률 ${x[1]}%` : ''}`, false, '도루할 주자 없음');
     $('stealBase').disabled = $('btnSteal').disabled = over || !s.stealable.length;
     fillSelect($('pinchSel'), s.bench, p => p.id, p => `${p.name} [${p.pos}] OVR ${p.effOvr}`, true, atk ? '벤치 선수 없음' : '공격 때만 가능');
     $('pinchSel').disabled = $('btnPinchHit').disabled = over || !atk || !s.bench.length;

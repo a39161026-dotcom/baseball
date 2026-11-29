@@ -1198,7 +1198,7 @@
     ['btnOne', 'btnAtBat', 'btnInning', 'btnAuto', 'btnGame'].forEach(id => { $(id).disabled = over; });
     $('btnBunt').disabled = over || !s.canBunt;
     $('btnIbb').disabled = over || !s.canIbb;
-    fillSelect($('stealBase'), s.stealable, b => b, b => `${b + 1}루 주자 → ${b + 2}루`, false, '도루할 주자 없음');
+    fillSelect($('stealBase'), s.stealable.map((b, i) => [b, s.stealOdds ? s.stealOdds[i] : null]), x => x[0], x => `${x[0] + 1}루 주자 ${s.runners[x[0]] || ''} → ${x[0] + 2}루${x[1] !== null ? ` · 성공률 ${x[1]}%` : ''}`, false, '도루할 주자 없음');
     $('stealBase').disabled = $('btnSteal').disabled = over || !s.stealable.length;
     fillSelect($('pinchSel'), s.bench, p => p.id, p => `${p.name} [${p.pos}] OVR ${p.effOvr}`, true, atk ? '벤치 선수 없음' : '공격 때만 가능');
     $('pinchSel').disabled = $('btnPinchHit').disabled = over || !atk || !s.bench.length;
