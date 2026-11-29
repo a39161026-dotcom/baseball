@@ -938,3 +938,28 @@ test('선수 겹침 없음: 한 사람은 리그 전체에서 한 곳에만 (연
   assert.ok(svc2.importState(JSON.parse(JSON.stringify(svc.exportState()))));
   check(svc2, '불러온 뒤');
 });
+
+test('올스타: 통합·월드 리그는 KBO·NPB·MLB 선수를 섞어 두 팀(레드/블루)으로, 팀 이름도 바뀜', () => {
+  const svc = createService(101);
+  svc.dispatch('POST', '/api/season/new', { league: 'ALL', length: 18, team: '삼성라이온즈' });
+  svc.dispatch('POST', '/api/season/quick', { days: 9 });
+  const q = svc.dispatch('GET', '/api/allstar/squads').payload;
+  assert.ok(/올스타 (레드|블루)/.test(q.mine.name) && /올스타 (레드|블루)/.test(q.theirs.name) && q.mine.name !== q.theirs.name, '섞인 팀 이름: ' + q.mine.name);
+  assert.ok(q.mine.name.includes('KBO·NPB·MLB'), '리그 구성이 이름에 드러남');
+  const all = [...q.mine.roster, ...q.theirs.roster];
+  const lgs = new Set(all.map(p => p.league));
+  assert.ok(lgs.has('KBO') && lgs.has('NPB') && lgs.has('MLB'), '세 리그 선수가 모두 섞임: ' + [...lgs]);
+  assert.strictEqual(new Set(all.map(p => p.name)).size, all.length, '두 팀 사이에 겹치는 선수 없음');
+  assert.ok(q.mine.roster.length >= 18 && q.theirs.roster.length >= 18);
+  // 경기와 기록도 그 이름으로
+  const v = svc.dispatch('POST', '/api/setup', { kind: 'allstar' }).payload;
+  assert.strictEqual(v.teamName, q.mine.name);
+  svc.dispatch('POST', '/api/allstar/auto', {});
+  assert.ok(svc.state.allStar.result.includes('올스타'), '결과 문구에 새 팀 이름');
+  // 단일 리그는 그대로: KBO 드림 vs 나눔
+  const k = createService(102);
+  k.dispatch('POST', '/api/season/new', { league: 'KBO', length: 18 });
+  k.dispatch('POST', '/api/season/quick', { days: 9 });
+  const kq = k.dispatch('GET', '/api/allstar/squads').payload;
+  assert.ok(/드림 올스타|나눔 올스타/.test(kq.mine.name + kq.theirs.name));
+});

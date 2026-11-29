@@ -730,13 +730,36 @@ function createService(seed) {
     return '';
   }
   const squadRows = ps => ps.map(p => ({ name: p.name, pos: p.pos, ovr: p.ovr, league: p.league, team: p.team, score: perfScore(p) === null ? null : Math.round(perfScore(p) * 10) / 10, stat: statLine(p) }));
+  // 통합·월드 리그: KBO·NPB·MLB 선수가 섞이므로 리그 대결이 아니라 전 리그에서 기록 순으로 뽑아 두 팀(레드/블루)으로 나눔
+  function pickTwoRosters(cands, score) {
+    const sorted = [...cands].sort((x, y) => score(y) - score(x)), used = new Set(), A = [], B = [];
+    const take = (pos, pit) => sorted.find(x => !used.has(pk(x)) && x.pos === pos) || sorted.find(x => !used.has(pk(x)) && x.isPitcher === pit);
+    TEAM_POS.forEach((pos, i) => {
+      const pit = pos === 'SP' || pos === 'RP', first = take(pos, pit);
+      if (!first) return;
+      used.add(pk(first));
+      const second = take(pos, pit);
+      if (second) used.add(pk(second));
+      const [x, y] = i % 2 === 0 ? [A, B] : [B, A];               // 번갈아 가장 좋은 선수를 가져가 두 팀 전력을 맞춤
+      x.push(first); if (second) y.push(second);
+    });
+    return [A, B];
+  }
   function allStarSquads() {
+    if (S.league === 'ALL' || S.league === 'WORLD') {
+      const [a, b] = pickTwoRosters(S.teams.flatMap(t => firstTeam(t)), fanScore);
+      const mineCount = r => r.filter(p => myTeam().roster.some(x => x.id === p.id)).length;
+      const label = S.league === 'ALL' ? 'KBO·NPB·MLB 연합' : '월드';
+      const A = { name: `${label} 올스타 레드`, roster: a.map(clonePlayer) }, B = { name: `${label} 올스타 블루`, roster: b.map(clonePlayer) };
+      return mineCount(a) >= mineCount(b) ? { mine: A, theirs: B } : { mine: B, theirs: A };
+    }
     const myG = myTeam().group;
     const other = S.teams.map(t => t.group).find(g => g !== myG) || myG;
     const used = new Set();
     const squad = g => pickRoster(S.teams.filter(t => t.group === g).flatMap(t => firstTeam(t)), used, fanScore).map(clonePlayer);
     return { mine: { name: `${myG} 올스타`, roster: squad(myG) }, theirs: { name: `${other} 올스타`, roster: squad(other) } };
   }
+
   function recordAllStar(e) {
     const gs = e.gs, win = gs.mine.score > gs.theirs.score;
     const side = win ? gs.mine : gs.theirs;
