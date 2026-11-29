@@ -35354,6 +35354,7 @@ function createService(seed) {
     if (S.funds < 0) { S.bankrupt = true; pushArticle({ tag: '경영', title: `${shortTeam(me.name)} 파산`, sub: '구단 운영 불가', body: `${me.name}${hasBatchim(me.name) ? '은' : '는'} 선수를 팔고도 빚을 갚지 못해 파산했다.` }); }
   }
   // 계약 만료: 시즌이 끝나면 계약이 끝나는 선수는 한마디로 요구 조건을 말함 (수락 / 깎아 보기 / 결별). AI 구단은 자동 재계약
+  const reBonus = ask => Math.round(ask * 0.25 / 100) * 100;                  // 재계약 계약금 = 연봉의 25% (신규 영입 50%보다 쌈)
   const talkQuote = (p, ask, years) => {
     const m = p.morale === undefined ? 60 : p.morale;
     if (m >= 65) return `${myTeam().name}에 남고 싶습니다. 연봉 ${money(ask)}에 ${years}년 계약을 원합니다.`;
@@ -35365,7 +35366,7 @@ function createService(seed) {
     S.teams.forEach(t => t.roster.forEach(p => {
       ensurePay(p);
       if ((p.contract || 1) > 1) return;
-      if (t.user) { const ask = salaryFor(p), years = yearsFor(p); S.talks.push({ id: p.id, name: p.name, pos: p.pos, age: p.age, ovr: p.ovr, level: levelOf(p), old: p.salary, ask, years, bonus: bonusFor(ask), quote: talkQuote(p, ask, years), haggled: false }); }
+      if (t.user) { const mk = salaryFor(p), ask = Math.max(2000, Math.min(mk, Math.round(p.salary * 1.3 / 100) * 100)), years = yearsFor(p); S.talks.push({ id: p.id, name: p.name, pos: p.pos, age: p.age, ovr: p.ovr, level: levelOf(p), old: p.salary, ask, years, bonus: reBonus(ask), quote: talkQuote(p, ask, years), haggled: false }); }
       else { p.salary = salaryFor(p); p.contract = yearsFor(p); p.renewed = true; }
     }));
     if (S.talks.length) { const q = S.talks[0]; voice(myTeam().roster.find(x => x.id === q.id), q.quote, 'neutral'); }
@@ -35380,8 +35381,8 @@ function createService(seed) {
       t.haggled = true;
       const win = standings().find(r => r.user), pct = win ? win.pct : 0.5;
       const chance = clamp(0.35 + ((p.morale === undefined ? 60 : p.morale) - 60) / 100 + (pct - 0.5) * 0.6, 0.1, 0.85);
-      if (rng.random() < chance) { ask = Math.round(t.ask * 0.85 / 100) * 100; t.ask = ask; t.bonus = bonusFor(ask); t.quote = `알겠습니다. ${money(ask)}에 ${t.years}년, 하겠습니다.`; voice(p, t.quote, 'happy'); dirty = true; return [200, { haggle: 'ok', talk: t, talks: S.talks }]; }
-      p.morale = Math.max(0, (p.morale === undefined ? 60 : p.morale) - 8); t.ask = Math.round(t.ask * 1.05 / 100) * 100; t.bonus = bonusFor(t.ask); t.quote = `그렇게는 어렵습니다. 오히려 ${money(t.ask)}은 받아야겠습니다.`; voice(p, t.quote, 'angry'); dirty = true;
+      if (rng.random() < chance) { ask = Math.round(t.ask * 0.85 / 100) * 100; t.ask = ask; t.bonus = reBonus(ask); t.quote = `알겠습니다. ${money(ask)}에 ${t.years}년, 하겠습니다.`; voice(p, t.quote, 'happy'); dirty = true; return [200, { haggle: 'ok', talk: t, talks: S.talks }]; }
+      p.morale = Math.max(0, (p.morale === undefined ? 60 : p.morale) - 8); t.ask = Math.round(t.ask * 1.05 / 100) * 100; t.bonus = reBonus(t.ask); t.quote = `그렇게는 어렵습니다. 오히려 ${money(t.ask)}은 받아야겠습니다.`; voice(p, t.quote, 'angry'); dirty = true;
       return [200, { haggle: 'fail', talk: t, talks: S.talks }];
     }
     if (S.funds < t.bonus) return [409, { error: `구단 자금이 모자랍니다 (계약금 ${money(t.bonus)} 필요, 보유 ${money(S.funds)}).` }];
@@ -35391,8 +35392,9 @@ function createService(seed) {
     dirty = true;
     return [200, { signed: p.name, talks: S.talks, funds: S.funds }];
   }
-  function autoContracts() {                     // 다음 시즌이 시작될 때 남아 있는 협상은 자동 처리 (자금이 되면 요구대로 재계약, 아니면 결별)
-    [...(S.talks || [])].forEach(t => { const r = contractAct({ id: t.id, action: S.funds >= t.bonus ? 'accept' : 'leave' }); if (r[0] === 200 && r[1].signed) S.ledger[S.ledger.length - 1].label += ' (자동 재계약)'; });
+  function autoContracts() {                     // 다음 시즌이 시작될 때 남아 있는 협상은 자동 처리 (요구대로 재계약, 자금이 모자라면 계약금 없이 잔류)
+    [...(S.talks || [])].forEach(t => { if (S.funds < t.bonus) t.bonus = 0;                               // 자금이 모자라면 계약금 없이라도 잔류 (주축이 연봉 문제로 떠나지 않게)
+      const r = contractAct({ id: t.id, action: 'accept' }); if (r[0] === 200 && r[1].signed) S.ledger[S.ledger.length - 1].label += ' (자동 재계약)'; });
     S.talks = [];
   }
   // 스카우트: 의뢰비를 내면 조건에 맞는 선수를 발굴해 줌 (역대 선수와 연도별 선수까지)
