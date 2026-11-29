@@ -35747,6 +35747,11 @@ function createService(seed) {
     const t = S.teams.find(x => x.roster.some(p => p.id === id || bpk(p) === key));
     return t ? t.name : null;
   }
+  function ownerIndex() {                     // 선수 → 소속 구단 조회표 (한 번 만들어 두고 쓰면 3만 명 검색도 빠름)
+    const byId = new Map(), byKey = new Map();
+    S.teams.forEach(t => t.roster.forEach(p => { byId.set(p.id, t.name); byKey.set(bpk(p), t.name); }));
+    return p => byId.get(p.id) || byKey.get(bpk(p)) || null;
+  }
   // FA 마켓: 기본은 어느 구단에도 없는 현역 선수(FA). '역대 선수 포함'을 켜면 모든 시대 선수. 스카우트가 발굴한 선수는 맨 위
   function scoutSearch(body) {
     const q = String(body.q || '').trim().toLowerCase();
@@ -35760,12 +35765,12 @@ function createService(seed) {
       if (q && !p.name.toLowerCase().includes(q) && !(p.en || (DB_BY_ID.get(String(p.id).split('@')[0]) || {}).en || '').toLowerCase().includes(q)) return false;
       return true;
     };
-    const res = [];
+    const res = [], ownerOfP = ownerIndex();
     const foundList = foundPlayers().filter(match);
     for (const base of DB) {
       const p = S.players[base.id] || base;      // 팀에 있는 선수는 현재(훈련 반영) 상태로
       if (!match(p)) continue;
-      if (!all && (ownerOf(p.id) || !recent(p))) continue;          // FA 마켓: 소속 없는 현역만
+      if (!all && (ownerOfP(p) || !recent(p))) continue;          // FA 마켓: 소속 없는 현역만
       res.push(p);
     }
     res.sort((a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
