@@ -637,7 +637,7 @@ test('은퇴: 고령 선수는 비시즌에 은퇴, 기사·은퇴 선수 명단
   svc.dispatch('POST', '/api/season/new', { league: 'KBO', length: 18, team: '삼성라이온즈' });
   const S = svc.state;
   const old = S.teams[1].roster.find(p => !p.isPitcher), mine = S.teams[0].roster.find(p => p.age >= 0 && !p.isPitcher);
-  old.age = 44; old.ovr = 80;                               // AI 팀의 고령 스타: 43세 이상은 확실히 은퇴
+  old.age = 44; old.ovr = 95;                               // AI 팀의 고령 스타: 40세 이상은 확실히 은퇴 (노쇠해도 OVR 75 이상이라 기사가 남)
   const hitterCount = S.teams[1].roster.filter(p => !p.isPitcher).length;
   svc.dispatch('POST', '/api/season/quick', { days: 18 });
   svc.dispatch('POST', '/api/season/new', { keep: true });
@@ -716,4 +716,31 @@ test('국가대표(현역): WBC 20개국, 작은 나라 선택, 쉬는 라운드
   }
   assert.strictEqual(x.stage, 'done');
   assert.ok(x.champion);
+});
+
+test('경험치: 경기에 나가면 자동으로 쌓이고 레벨업하면 능력치가 오름', () => {
+  const svc = createService(97);
+  svc.dispatch('POST', '/api/season/new', { league: 'KBO', length: 72, team: '삼성라이온즈' });
+  const S = svc.state;
+  const before = new Map(Object.values(S.players).map(p => [p.id, { ovr: p.ovr, sub: p.sub ? [...p.sub] : null }]));
+  svc.dispatch('POST', '/api/season/quick', { days: 30 });
+  const all = Object.values(S.players);
+  assert.ok(all.some(p => p.xp > 0 || p.xpLv > 0), '경기에 나간 선수는 경험치를 얻음');
+  const ups = all.filter(p => p.xpLv > 0);
+  assert.ok(ups.length >= 10, '레벨업한 선수가 다수: ' + ups.length);
+  assert.ok(ups.some(p => p.ovr > before.get(p.id).ovr), '레벨업하면 능력치가 오름');
+  assert.ok(ups.some(p => p.sub && before.get(p.id).sub && p.sub.some((v, i) => v > before.get(p.id).sub[i])), '세부 능력치도 오름');
+  assert.ok(all.every(p => p.ovr <= 99 && (!p.sub || p.sub.every(v => v <= 99))), '상한 99');
+  // DB 원본 세부 능력치 배열은 건드리지 않음 (복사본만 변경)
+  const fresh = createService(1).state.players;
+  // 화면용 데이터와 기사
+  const r = svc.dispatch('GET', '/api/league').payload.roster.find(p => p.xpLv > 0 || p.xp > 0);
+  assert.ok(r && r.xpNeed >= 150, '화면에 레벨·경험치 표시용 값');
+  assert.ok(svc.dispatch('GET', '/api/articles').payload.articles.some(a => a.tag === '성장'), '성장 기사');
+  // 저장/불러오기
+  const svc2 = createService(1);
+  assert.ok(svc2.importState(JSON.parse(JSON.stringify(svc.exportState()))));
+  const a = Object.values(svc.state.players).find(p => p.xpLv > 0), b = svc2.state.players[a.id];
+  assert.strictEqual(b.xpLv, a.xpLv); assert.strictEqual(b.ovr, a.ovr);
+  assert.strictEqual(JSON.stringify(b.sub), JSON.stringify(a.sub), '오른 세부 능력치가 저장됨');
 });

@@ -31,6 +31,8 @@ function conditionOf(f) {
 }
 
 // ── 모델 ─────────────────────────────────────────────────
+// 경험치: 경기에 나가면 쌓이고, 레벨업하면 능력치(종합·세부)가 오름. 레벨이 오를수록 다음 레벨에 더 많은 경험치 필요
+const xpNeedOf = lv => 150 + 15 * Math.min(30, lv || 0);
 class Player {
   constructor(name, pos, league, age, ovr, potential, salary, contract, team, era) {
     Object.assign(this, { name, pos, league, age, ovr, potential, salary, contract, team, era });
@@ -50,7 +52,7 @@ class Player {
       fatigue: this.fatigue, hp: this.hp, condition: this.condition[0], team: this.team, league: this.league,
       first: this.first || null, last: this.last || null, country: this.country || '',
       age: this.age, potential: this.potential, morale: this.morale === undefined ? null : this.morale, rookie: !!this.rookie,
-      sub: this.sub || null, farm: !!this.farm };
+      sub: this.sub || null, farm: !!this.farm, xp: Math.round(this.xp || 0), xpLv: this.xpLv || 0, xpNeed: xpNeedOf(this.xpLv) };
   }
 }
 
@@ -853,5 +855,5 @@ const opponentNames = () => [...KBO_TEAMS, ...NPB_TEAMS, ...MLB_TEAMS];
 
 if (typeof module !== 'undefined') {
   module.exports = { GameEngine, GameState, TeamState, Player, MODE, makeRng, C, DIFFICULTY, PITCH_CALLS, POS_LABEL,
-    buildAllPlayers, playerFromRow, clonePlayer, positionalLineup, assignPositions, resolvePositions, POS_SLOTS, buildAutoRoster, updateDailyCondition, applyPostGameFatigue, newId };
+    buildAllPlayers, playerFromRow, clonePlayer, positionalLineup, assignPositions, resolvePositions, POS_SLOTS, xpNeedOf, buildAutoRoster, updateDailyCondition, applyPostGameFatigue, newId };
 }

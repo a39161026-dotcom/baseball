@@ -936,7 +936,7 @@
     else {
       const isP = p.pos === 'SP' || p.pos === 'RP';
       $('ltDetail').innerHTML = `<div class="ph" style="display:flex;gap:10px;align-items:center"><i class="badge" style="background:${teamColor(league.teamName)}">${esc(badgeText(league.teamName))}</i><div style="min-width:0"><div style="font-weight:800;font-size:16px">${esc(p.name)}</div><div class="muted">${esc(p.pos)} · ${p.age}세</div></div><div style="margin-left:auto;text-align:center;font-weight:800;font-size:22px;line-height:1">${p.effOvr}<small style="display:block;font-size:10px;color:var(--muted)">OVR</small></div></div>` +
-        `<div class="kv" style="display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin-top:12px"><span class="muted">잠재력</span><b style="text-align:right">${p.potential}</b><span class="muted">시즌</span><b style="text-align:right;font-weight:600">${esc(p.season || '기록 없음')}</b><span class="muted">피로</span><b style="text-align:right">${p.fatigue}%</b><span class="muted">사기</span><b style="text-align:right">${esc(p.mood || '')} ${p.morale ?? ''}</b></div>` + skillHtml(p.pos, p.sub) +
+        `<div class="kv" style="display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin-top:12px"><span class="muted">잠재력</span><b style="text-align:right">${p.potential}</b><span class="muted">시즌</span><b style="text-align:right;font-weight:600">${esc(p.season || '기록 없음')}</b><span class="muted">피로</span><b style="text-align:right">${p.fatigue}%</b><span class="muted">사기</span><b style="text-align:right">${esc(p.mood || '')} ${p.morale ?? ''}</b><span class="muted">성장</span><b style="text-align:right">Lv ${p.xpLv} · ${p.xp}/${p.xpNeed}</b></div>` + xpBar(p) + skillHtml(p.pos, p.sub) +
         (isP ? `<button class="gold" style="width:100%;margin-top:12px" id="btnMakeStarter" ${starterId === p.id ? 'disabled' : ''}>${starterId === p.id ? '현재 선발' : '선발 투수로 지정'}</button>` : '');
       const mk = $('btnMakeStarter'); if (mk) mk.onclick = () => { starterId = p.id; renderSetup(); };
       if (setupKind === 'season') {                // 1군/2군 이동, 은퇴, 방출 (은퇴·방출은 한 번 더 눌러 확정)
@@ -1090,6 +1090,7 @@
     $('myPitcher').innerHTML = pitcherHtml(s.myPitcher, 'var(--text)');
     renderOrders(s);
   }
+  const xpBar = c => `<div class="hpbar" title="경험치 ${c.xp}/${c.xpNeed}"><i style="width:${Math.min(100, Math.round(c.xp / c.xpNeed * 100))}%;background:#5ea8ff"></i></div>`;
   const badgeText = n => (n.match(/^[A-Z]{2,3}/) || [n.charAt(0)])[0];
   function cardHtml(c, role, s) {            // 투수/타자 카드 (네이버 야구9단 중계 우측 카드 스타일)
     if (!c) return '';
@@ -1098,7 +1099,7 @@
       : `${t.ab || 0}타수 ${t.h || 0}안타` + (t.hr ? ` ${t.hr}홈런` : '') + (t.rbi ? ` ${t.rbi}타점` : '') + (t.bb ? ` ${t.bb}볼넷` : '');
     return `<span class="role ${role}">${isP ? '⚾ 투수' : '🏏 타자'}</span><div class="ph"><i class="badge" style="background:${teamColor(team)}">${esc(badgeText(team))}</i>` +
       `<div style="min-width:0"><div class="nm">${esc(c.name)}</div><div class="sub">${esc(team)} · ${esc(c.pos)} · ${c.age}세</div></div><div class="ovr">${c.effOvr}<small>OVR</small></div></div>` +
-      `<div class="kv"><span>시즌</span><b>${esc(c.season || '기록 없음')}</b><span>오늘</span><b>${today}</b><span>${isP ? '체력' : '피로'}</span><b>${isP ? c.hp + '% · 피로 ' + c.fatigue + '%' : c.fatigue + '%'}</b></div>` + skillHtml(c.pos, c.sub);
+      `<div class="kv"><span>시즌</span><b>${esc(c.season || '기록 없음')}</b><span>오늘</span><b>${today}</b><span>${isP ? '체력' : '피로'}</span><b>${isP ? c.hp + '% · 피로 ' + c.fatigue + '%' : c.fatigue + '%'}</b><span>성장</span><b>Lv ${c.xpLv} · ${c.xp}/${c.xpNeed}</b></div>` + xpBar(c) + skillHtml(c.pos, c.sub);
   }
   function pitcherHtml(p, color) {
     if (!p) return '<span class="muted">-</span>';

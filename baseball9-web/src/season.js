@@ -211,6 +211,33 @@ function createService(seed) {
     return S.stats[id] && S.stats[id].pit || ((S.stats[id] = S.stats[id] || {}).pit = { g: 0, gs: 0, outs: 0, h: 0, r: 0, bb: 0, k: 0, w: 0, l: 0, pitches: 0 });
   }
 
+  // ── 경험치 (경기에 나가면 자동으로 쌓이고, 레벨업하면 능력치가 올라 더 잘할 확률이 커짐) ──
+  const ageXp = age => age <= 24 ? 1.3 : age <= 30 ? 1 : age <= 34 ? 0.7 : 0.4;       // 젊을수록 빨리 성장
+  function gainXp(p, amt) {
+    if (!p || amt <= 0) return;
+    p.xp = (p.xp || 0) + amt * ageXp(p.age || 28);
+    for (let n = 0; n < 5 && p.xp >= xpNeedOf(p.xpLv); n++) { p.xp -= xpNeedOf(p.xpLv); p.xpLv = (p.xpLv || 0) + 1; levelUp(p); }
+  }
+  function levelUp(p) {
+    const before = p.ovr;
+    if (p.ovr < Math.min(99, p.potential)) p.ovr++;                                       // 잠재력까지는 꾸준히
+    else if (p.ovr < 99 && rng.random() < 0.25) { p.potential++; p.ovr++; }              // 한계에 닿아도 가끔 한계가 열림
+    let which = -1;
+    if (p.sub && p.sub.length) { p.sub = [...p.sub]; which = rng.randrange(p.sub.length); p.sub[which] = Math.min(99, p.sub[which] + 1 + (rng.random() < 0.3 ? 1 : 0)); }   // 세부 능력치(컨택·파워·선구·주루 / 탈삼진·제구)
+    if (myTeam().roster.includes(p)) (S.levelUps = S.levelUps || []).push({ p, gain: p.ovr - before, which });
+  }
+  const SUB_NAMES = { H: ['컨택', '파워', '선구', '주루'], P: ['탈삼진', '제구'] };
+  function levelUpNews() {                       // 우리 팀 레벨업 소식: 선수 한마디 + 기사
+    const L = S.levelUps || [];
+    S.levelUps = [];
+    if (!L.length) return;
+    const best = [...L].sort((a, b) => b.p.ovr - a.p.ovr)[0];
+    const part = x => x.which >= 0 ? `${SUB_NAMES[x.p.isPitcher ? 'P' : 'H'][x.which]} ${x.p.sub[x.which]}` : '';
+    voice(best.p, `경기를 뛰며 경험이 쌓이니 확실히 달라지네요! ${best.gain ? '능력치가 ' + best.p.ovr + '이(가) 됐습니다.' : ''}${part(best) ? ' (' + part(best) + ')' : ''}`, 'happy');
+    pushArticle({ tag: '성장', title: `${L.slice(0, 2).map(x => x.p.name).join('·')}${L.length > 2 ? ` 등 ${L.length}명` : ''}, 경험치 쌓여 능력치 상승`, sub: L.slice(0, 3).map(x => `${x.p.name} OVR ${x.p.ovr}${part(x) ? ' · ' + part(x) : ''}`).join(' / '),
+      body: `경기 경험이 쌓인 ${L.slice(0, 3).map(x => `${x.p.name}(${x.p.pos})`).join(', ')} 선수가 레벨업해 능력치가 올랐다.` });
+  }
+
   function recordGame(engine, tA, tB) {
     const gs = engine.gs;
     const sides = [[gs.mine, tA], [gs.theirs, tB]];
@@ -219,6 +246,7 @@ function createService(seed) {
       const s = batStat(id);
       s.g++;
       ['pa', 'ab', 'h', 'd2', 'd3', 'hr', 'rbi', 'bb', 'k', 'r', 'sb', 'cs'].forEach(k => { s[k] = (s[k] || 0) + (b[k] || 0); });
+      if (b.pa) gainXp(S.players[id], 5 + b.pa + 3 * (b.h || 0) + 6 * (b.hr || 0) + 2 * (b.rbi || 0) + (b.bb || 0) + 2 * (b.sb || 0));       // 타자: 타석·안타·홈런·타점
     });
     // 투수 기록 + 승패 투수
     const aWin = gs.mine.score > gs.theirs.score;
@@ -227,13 +255,14 @@ function createService(seed) {
         const s = pitStat(l.pitcher.id);
         s.g++; if (i === 0) s.gs++;
         s.outs += l.outs; s.h += l.hits; s.r += l.runs; s.bb += l.walks; s.k += l.strikeouts; s.pitches += l.pitches;
+        gainXp(l.pitcher, 4 + l.outs * 1.5 + l.strikeouts * 2 + (l.runs === 0 && l.outs >= 3 ? 5 : 0));                                   // 투수: 아웃·삼진·무실점
       });
       const won = idx === 0 ? aWin : !aWin;
       const lines = ts.pitcherLines;
       let dec;
       if (won) dec = lines[0].outs >= 15 ? lines[0] : [...lines].sort((a, b) => b.outs - a.outs)[0];
       else dec = [...lines].sort((a, b) => b.runs - a.runs)[0];
-      if (won) pitStat(dec.pitcher.id).w++; else pitStat(dec.pitcher.id).l++;
+      if (won) { pitStat(dec.pitcher.id).w++; gainXp(dec.pitcher, 8); } else pitStat(dec.pitcher.id).l++;
     });
     // 팀 성적
     tA.rs += gs.mine.score; tA.ra += gs.theirs.score;
@@ -335,6 +364,7 @@ function createService(seed) {
     });
     S.news = news;
     if (userEngine) gameArticle(userEngine, userOpp, userWin);
+    levelUpNews();
     leagueArticles(others);
     S.teams.forEach(t => updateDailyCondition(t.roster, rng));
     if ((S.day + 1) % 3 === 0) S.teams.forEach(t => { growFarm(t); manageFarm(t); });
@@ -936,7 +966,7 @@ function createService(seed) {
     });
   }
   function growFarm(t) {                          // 2군 선수는 꾸준히 훈련해 성장 (젊을수록 빠름)
-    farmOf(t).forEach(p => { if (p.age <= 28 && p.ovr < p.potential && rng.random() < (p.age <= 24 ? 0.5 : 0.25)) p.ovr += 1; });
+    farmOf(t).forEach(p => gainXp(p, 14));         // 2군 훈련 경험치
   }
 
   // ── 은퇴 ──
@@ -1361,7 +1391,7 @@ function createService(seed) {
   // ── 저장 / 불러오기 ──
   function exportState() {
     const pl = Object.values(S.players).map(p => [p.id, p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era, p.fatigue, p.first || 0, p.last || 0, p.most || '',
-      p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookie ? 1 : 0, p.ageSet ? 1 : 0, p.farm ? 1 : 0]);
+      p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookie ? 1 : 0, p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
     const teams = S.teams.map(t => ({ id: t.id, name: t.name, user: t.user, group: t.group, league: t.league, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak, roster: t.roster.map(p => p.id) }));
     return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
       devReport: S.devReport || null, mode: S.mode, year: S.year, length: S.length, difficulty: S.difficulty, day: S.day, tp: S.tp, done: S.done, champion: S.champion,
@@ -1370,17 +1400,18 @@ function createService(seed) {
   function importState(o) {
     if (!o || ![1, 2, 3, 4, 5].includes(o.version) || o.career) return false;   // 폐지된 '커리어' 저장은 무시
     const players = {};
-    o.players.forEach(([id, name, pos, league, age, ovr, pot, sal, con, tm, era, fat, first, last, most, morale, by, rookie, ageSet, farm]) => {
+    o.players.forEach(([id, name, pos, league, age, ovr, pot, sal, con, tm, era, fat, first, last, most, morale, by, rookie, ageSet, farm, xp, xpLv, sub]) => {
       const p = new Player(name, pos, league, age, ovr, pot, sal, con, tm, era);
       p.id = id; p.fatigue = fat; p.first = first || 0; p.last = last || 0; p.most = most || '';
       if (morale !== null && morale !== undefined) p.morale = morale;
-      p.birthYear = by || 0; p.rookie = !!rookie; p.ageSet = !!ageSet; p.farm = !!farm;
+      p.birthYear = by || 0; p.rookie = !!rookie; p.ageSet = !!ageSet; p.farm = !!farm; p.xp = xp || 0; p.xpLv = xpLv || 0;
+      if (sub) p.sub = sub;                  // 경험치로 오른 세부 능력치
       players[id] = p;
     });
     // 동일인 키·국가는 선수 DB 에서 다시 붙임
     Object.values(players).forEach(p => {
       const vid = String(p.id), at = vid.indexOf('@'), b = DB_BY_ID.get(at < 0 ? vid : vid.slice(0, at));
-      if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.sub = b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = null; }
+      if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
     });
     const teams = o.teams.map(t => ({ group: '', league: o.league || 'KBO', ...t, roster: t.roster.map(id => players[id]).filter(Boolean) }));
     S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
