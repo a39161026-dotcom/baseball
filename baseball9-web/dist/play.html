@@ -596,7 +596,7 @@
   <section id="intl" hidden>
     <div class="panel" id="intlSetup">
       <p class="title">🌏 국가대표 대회</p>
-      <p class="muted" style="margin:0 0 10px"><b>2026 월드 베이스볼 클래식(WBC)</b> 방식: 20개국이 5팀씩 4개 조(A~D)로 나뉘어 조별 풀리그(팀당 4경기)를 치르고, 각 조 상위 2팀이 8강 → 4강 → 결승을 겨룹니다. 대표팀은 국적(KBO)·출생국(NPB·MLB) 기준으로 3개 리그 전체에서 뽑습니다. 이탈리아·영국·이스라엘·체코처럼 선수 정보가 모자란 나라는 국적 미상 선수로 빈 자리를 채웁니다. 소속팀 피로와는 따로 갑니다.</p>
+      <p class="muted" style="margin:0 0 10px"><b>2026 월드 베이스볼 클래식(WBC)</b> 방식: WBC 조 편성(A~D조) 그대로 조별 풀리그를 치르고, 각 조 상위 2팀이 8강 → 4강 → 결승을 겨룹니다. 대표팀은 국적(KBO)·출생국(NPB·MLB) 기준으로 3개 리그 전체에서 뽑습니다. 국적이 확실한 실제 선수만 뽑으며, 이탈리아·이스라엘·체코처럼 실제 선수가 모자란 나라는 참가하지 않습니다. 소속팀 피로와는 따로 갑니다.</p>
       <div class="row">
         <label class="lbl" for="intlCountry">우리나라</label><select id="intlCountry"></select>
         <label class="lbl" for="intlEra">대표팀</label>
@@ -34972,21 +34972,21 @@ function createService(seed) {
   const WBC_POOLS = { A: ['PUR', 'CUB', 'CAN', 'PAN', 'COL'], B: ['USA', 'MEX', 'ITA', 'GBR', 'BRA'], C: ['JPN', 'KOR', 'AUS', 'CZE', 'TPE'], D: ['DOM', 'VEN', 'NED', 'ISR', 'NCA'] };
   const POOL_ROUNDS = 5;
   const inEraNation = (p, era) => era === 'legend' ? true : S.mode === 'year' ? p.first <= S.year && p.last >= S.year : p.last >= LEAGUES[p.league].last - INTL_WINDOW;
-  // 대표팀 명단: 그 나라 선수 중 기록(현역)/능력치(역대 드림팀) 순. 선수가 모자란 나라(이탈리아·영국·이스라엘·체코 등)는 국적 정보가 없는 선수로 빈 자리를 채움
+  // 대표팀 명단: 그 나라 국적이 확실한 선수만, 기록(현역)/능력치(역대 드림팀) 순. 실제 선수가 모자란 나라(이탈리아·영국·이스라엘·체코 등)는 참가시키지 않음
+  const nationEligible = (code, era) => {
+    const m = new Map();
+    DB.forEach(p => { if (p.country === code && inEraNation(p, era)) m.set(pk(p), p); });
+    const all = [...m.values()], pit = all.filter(p => p.isPitcher).length;
+    return all.length >= 20 && pit >= 8 && all.length - pit >= 9;
+  };
+  const intlCodes = era => Object.values(WBC_POOLS).flat().filter(c => COUNTRY_NAME[c] && nationEligible(c, era));
   function buildNation(code, era, taken) {
     const cands = DB.filter(p => p.country === code && inEraNation(p, era) && !taken.has(pk(p)));
     const base = era === 'legend' ? (p => p.ovr) : fanScore;          // 현역 대표: 이번 시즌 기록 순 (기록이 없는 선수는 능력치로 뒤에서 채움). 역대 드림팀은 통산 능력치
     const best = new Map();                 // 동일인은 가장 높은 점수 한 명
     cands.forEach(p => { const k = pk(p); if (!best.has(k) || base(best.get(k)) < base(p)) best.set(k, p); });
     let list = [...best.values()];
-    const padIds = new Set();
-    if (TEAM_POS.length - list.length > 0 || list.filter(p => !p.isPitcher).length < 11 || list.filter(p => p.isPitcher).length < 9) {
-      const free = DB.filter(p => !p.country && inEraNation(p, era) && !taken.has(pk(p)) && !best.has(pk(p))).sort((a, b) => b.ovr - a.ovr);
-      const pad = free.filter(p => p.isPitcher).slice(0, 45).concat(free.filter(p => !p.isPitcher).slice(0, 45));        // 투수·야수 골고루
-      pad.forEach(p => padIds.add(p.id));
-      list = list.concat(pad);
-    }
-    const score = p => padIds.has(p.id) ? p.ovr - 1000 : base(p);          // 국적이 있는 선수가 항상 먼저
+    const score = base;                                                   // 국적이 확실한 실제 선수만 사용 (국적 정보가 없거나 모호한 선수는 넣지 않음)
     const picked = pickRoster(list, new Set(), score);
     picked.forEach(p => taken.add(pk(p)));
     return picked.map(p => p.id);
@@ -34999,11 +34999,10 @@ function createService(seed) {
       rounds.push(m);
       arr.splice(1, 0, arr.pop());
     }
-    while (rounds.length < POOL_ROUNDS) rounds.push([]);
     return rounds;
   }
   function newIntl({ era = 'current', country = 'KOR' } = {}) {
-    const codes = Object.values(WBC_POOLS).flat().filter(c => COUNTRY_NAME[c]);
+    const codes = intlCodes(era);
     if (!codes.includes(country)) country = 'KOR';
     const teams = {}, taken = new Set();
     [country, ...codes.filter(c => c !== country)].forEach(c => {            // 내가 고른 나라부터 명단을 꾸림
@@ -35013,8 +35012,9 @@ function createService(seed) {
     });
     const groups = {};
     Object.keys(WBC_POOLS).forEach(g => { groups[g] = WBC_POOLS[g].filter(c => teams[c]); });
-    const rounds = Array.from({ length: POOL_ROUNDS }, (_, r) => Object.keys(groups).flatMap(g => roundRobin(groups[g])[r] || []));
-    S.intl = { era, mine: country, teams, groups, rounds, stage: 'group', round: 0, qf: null, semis: null, final: null, results: [], champion: null };
+    const poolRounds = Math.max(1, ...Object.values(groups).map(g => g.length % 2 ? g.length : g.length - 1));
+    const rounds = Array.from({ length: poolRounds }, (_, r) => Object.keys(groups).flatMap(g => roundRobin(groups[g])[r] || []));
+    S.intl = { poolRounds, era, mine: country, teams, groups, rounds, stage: 'group', round: 0, qf: null, semis: null, final: null, results: [], champion: null };
     dirty = true;
   }
   function intlMatches() {
@@ -35067,7 +35067,7 @@ function createService(seed) {
     I.results.push({ stage: intlStageLabel(I), games });
     if (I.stage === 'group') {
       I.round++;
-      if (I.round >= POOL_ROUNDS) {
+      if (I.round >= I.poolRounds) {
         const q = intlQualifiers();
         I.qf = [[q.A1, q.B2], [q.B1, q.A2], [q.C1, q.D2], [q.D1, q.C2]];       // 8강: A1-B2, B1-A2, C1-D2, D1-C2
         I.stage = 'quarter';
@@ -35085,10 +35085,10 @@ function createService(seed) {
     }
     dirty = true;
   }
-  const intlCountryList = () => Object.keys(WBC_POOLS).flatMap(g => WBC_POOLS[g].filter(c => COUNTRY_NAME[c]).map(c => ({ code: c, name: COUNTRY_NAME[c], pool: g })));
+  const intlCountryList = era => Object.keys(WBC_POOLS).flatMap(g => WBC_POOLS[g].filter(c => COUNTRY_NAME[c] && nationEligible(c, era)).map(c => ({ code: c, name: COUNTRY_NAME[c], pool: g })));
   function intlView() {
     const I = S.intl;
-    const byEra = { current: intlCountryList(), legend: intlCountryList() };
+    const byEra = { current: intlCountryList('current'), legend: intlCountryList('legend') };
     if (!I) return { active: false, countries: byEra.current, countriesByEra: byEra };
     const opp = I.stage === 'done' ? null : intlUserMatch();
     const roster = I.teams[I.mine].ids.map(id => DB_BY_ID.get(id)).filter(Boolean)
