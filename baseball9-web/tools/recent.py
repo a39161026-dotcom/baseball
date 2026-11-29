@@ -271,13 +271,20 @@ def _kbo_prepare(people_rows):
             REPORT["kbo_nodetail"].append(pid)
             continue
         pos = KBO_POS.get(v.get("pos", ""), "Infielder")
-        foreign = not re.search(r"(초|중|고)", v.get("career", ""))
+        career = v.get("career", "")
+        nat = next((en for ko, en in KBO_FOREIGN.items() if career.startswith(ko)), "")
+        foreign = bool(nat) or bool(re.search(r"[A-Za-z]", career.split("-")[0])) or not re.search(r"(초|중)", career)
         hd = v.get("hand", "")                         # 예: 우투좌타
         throws = "Left" if hd.startswith("좌투") else "Right"
         bats = "Left" if hd.endswith("좌타") else "Both" if hd.endswith("양타") else "Right"
-        new.append({"PlayerID": pid, "Name": v["name"], "Nationality": "" if foreign else "Korea", "Position": pos,
+        new.append({"PlayerID": pid, "Name": v["name"], "Nationality": (nat if foreign else "Korea"), "Position": pos,
                     "BirthYear": v.get("birth") or "", "LastNameEng": "", "FirstNameEng": "", "Bats": bats, "Throws": throws})
     return people_rows + new
+
+
+KBO_FOREIGN = {"미국": "USA", "일본": "Japan", "도미니카": "Dominica Republic", "베네수엘라": "Venezuela", "호주": "Australia", "대만": "Taiwan",
+               "푸에르토리코": "Puerto Rico", "캐나다": "Canada", "쿠바": "Cuba", "멕시코": "Mexico", "파나마": "Panama", "콜롬비아": "Colombia",
+               "니카라과": "Nicaragua", "네덜란드": "Netherlands"}
 
 
 def _kbo_fill_bb_so(base_rows, new_rows):
