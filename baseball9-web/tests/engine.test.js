@@ -1021,3 +1021,20 @@ test('구단 자금 변동은 내역(ledger)에 사유와 함께 기록됨', () 
   assert.ok(f1.funds < before);
   assert.ok(f1.ledger.length >= 1 && /스카우트/.test(f1.ledger[0].label) && f1.ledger[0].amount < 0);
 });
+
+test('슈퍼스타로 연봉을 부풀리면 적자 → 강제 매각, 감당 못 하면 파산', () => {
+  const svc = createService(3);
+  const run = () => { svc.dispatch('POST', '/api/season/quick', { days: 18 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 18 }); };
+  const base = createService(3); const S0 = base.exportState();
+  run();
+  const normal = svc.dispatch('GET', '/api/finance').payload;
+  assert.ok(normal.last.net > 0, '평범한 팀은 흑자: ' + normal.last.net);
+  const svc2 = createService(3), st = svc2.exportState();
+  const me = st.teams.find(t => t.user);
+  st.players.forEach(row => { if (me.roster.includes(row[0])) row[7] = row[7] * 3; });        // 선수단 연봉 3배 (슈퍼스타 군단)
+  svc2.importState(JSON.parse(JSON.stringify(st)));
+  svc2.dispatch('POST', '/api/season/quick', { days: 18 }); svc2.dispatch('POST', '/api/allstar/auto', {}); svc2.dispatch('POST', '/api/season/quick', { days: 18 });
+  const f = svc2.dispatch('GET', '/api/finance').payload;
+  assert.ok(f.last.net < 0, '연봉 과다는 적자: ' + f.last.net);
+  assert.ok(f.ledger.some(l => /강제 매각/.test(l.label)) || f.bankrupt || f.funds >= 0);
+});

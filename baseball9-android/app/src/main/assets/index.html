@@ -657,6 +657,7 @@
     <div class="panel" id="finPanel">
       <p class="title">💰 경영 관리</p>
       <div class="biz" id="finBox"></div>
+      <div id="finWarn"></div>
       <p class="muted" id="finLast" style="margin:8px 0"></p>
       <div id="finLedger" style="font-size:12.5px;margin:6px 0"></div>
       <p class="lbl" style="margin:10px 0 6px" id="talkTitle">📝 계약 협상</p>
@@ -34600,6 +34601,7 @@ function createService(seed) {
       S.champion = standings()[0].name;
       pushArticle({ tag: '시즌', title: `${shortTeam(S.champion)}, ${S.year} 시즌 우승`, sub: `${S.length}경기 대장정 마무리`, body: `${josa(S.champion, '이', '가')} ${S.year} 시즌 정상에 올랐다. 우리 팀 ${myTeam().name}은(는) ${standings().find(r => r.user).rank}위로 시즌을 마쳤다.` });
       settleFinance();                       // 수입·연봉 정산
+      bankruptcyCheck();                     // 자금이 바닥나면 강제 매각 / 파산
       openContracts();                       // 계약이 끝나는 선수와 재계약 협상
       openDraft();                           // 시즌이 끝나면 신인 드래프트 개막
     }
@@ -35316,22 +35318,40 @@ function createService(seed) {
     if (S.ledger.length > 60) S.ledger.splice(0, S.ledger.length - 60);
   }
   const payroll = t => t.roster.reduce((a, p) => { ensurePay(p); return a + p.salary; }, 0);
+  // 구단 수입은 '시장 규모(리그 평균 연봉)'와 성적으로 정해짐 — 연봉을 많이 써도 수입이 따라 늘지 않으므로 슈퍼스타를 쓸어 담으면 적자
+  const marketPay = () => S.teams.reduce((a, t) => a + payroll(t), 0) / Math.max(1, S.teams.length);
+  const revenueOf = (pct, champ) => Math.round(marketPay() * (0.85 + 0.6 * pct) * (champ ? 1.1 : 1) + 50000);
   function financeView() {
     const me = myTeam(), pay = payroll(me), avg = S.teams.reduce((a, t) => a + teamStrength(t), 0) / S.teams.length;
     const pct = clamp(0.5 + (teamStrength(me) - avg) / 50, 0.3, 0.7);                       // 전력 기준 기대 승률
-    const expected = Math.round(pay * (0.8 + 0.8 * pct) + 50000);                            // 시즌 기대수익
+    const expected = revenueOf(pct, false);                                                  // 시즌 기대수익 (연봉이 아니라 리그 평균 규모 + 성적에 비례)
     const reserve = S.funds + expected - pay;                                                 // 예비자금
-    return { funds: S.funds, payroll: pay, expected, nextCost: pay, reserve, safe: clamp(reserve / Math.max(1, pay * 0.5), 0, 1), last: S.finance || null, ledger: (S.ledger || []).slice(-15).reverse().map(l => ({ ...l, text: money(Math.abs(l.amount)), fundsText: money(l.funds) })),
+    return { funds: S.funds, payroll: pay, expected, nextCost: pay, reserve, safe: clamp(reserve / Math.max(1, pay * 0.5), 0, 1), last: S.finance || null, bankrupt: !!S.bankrupt, danger: reserve < 0, ledger: (S.ledger || []).slice(-15).reverse().map(l => ({ ...l, text: money(Math.abs(l.amount)), fundsText: money(l.funds) })),
       text: { funds: money(S.funds), payroll: money(pay), expected: money(expected), reserve: money(reserve) } };
   }
   function settleFinance() {                    // 시즌이 끝나면 수입·연봉 정산
     const me = myTeam(), pay = payroll(me), games = Math.max(1, me.w + me.l), pct = me.w / games;
     const champ = S.champion === me.name;
-    const revenue = Math.round(pay * (0.8 + 0.8 * pct) * (champ ? 1.1 : 1) + 50000), net = revenue - pay;
+    const revenue = revenueOf(pct, champ), net = revenue - pay;
     fund(net, `${S.year} 시즌 결산 (수입 ${money(revenue)} − 연봉 ${money(pay)})`);
     S.finance = { year: S.year, revenue, payroll: pay, net, funds: S.funds, champ };
     pushArticle({ tag: '경영', title: `${shortTeam(me.name)}, ${S.year} 시즌 재정 결산 ${net >= 0 ? '흑자' : '적자'}`, sub: `수입 ${money(revenue)} · 연봉 ${money(pay)} · ${net >= 0 ? '+' : ''}${money(net)}`,
       body: `${me.name}${hasBatchim(me.name) ? '은' : '는'} ${S.year} 시즌 수입 ${money(revenue)}, 선수단 연봉 ${money(pay)}으로 ${money(Math.abs(net))} ${net >= 0 ? '흑자' : '적자'}를 기록했다. 구단 자금은 ${money(S.funds)}.` });
+  }
+  // 자금이 바닥나면: 연봉이 가장 높은 선수부터 강제 매각(이적료 = 연봉의 80%). 팀을 못 꾸릴 만큼 팔고도 적자면 파산
+  function bankruptcyCheck() {
+    if (S.funds >= 0) return;
+    const me = myTeam(), sold = [];
+    while (S.funds < 0) {
+      const hit = me.roster.filter(p => !p.isPitcher).length, pit = me.roster.filter(p => p.isPitcher).length;
+      const cand = me.roster.filter(p => (p.isPitcher ? pit > 5 : hit > 9)).sort((a, b) => (b.salary || 0) - (a.salary || 0))[0];
+      if (!cand) break;
+      ensurePay(cand);
+      fund(Math.round(cand.salary * 0.8 / 100) * 100, `재정난 강제 매각 · ${cand.name}`);
+      me.roster = me.roster.filter(x => x !== cand); delete S.players[cand.id]; sold.push(cand.name);
+    }
+    if (sold.length) pushArticle({ tag: '경영', title: `${shortTeam(me.name)}, 재정난으로 ${sold.length}명 강제 매각`, sub: sold.slice(0, 4).join(' · ') + (sold.length > 4 ? ' 외' : ''), body: `${me.name}${hasBatchim(me.name) ? '은' : '는'} 구단 자금이 바닥나 ${sold.join(', ')} 선수를 팔 수밖에 없었다.` });
+    if (S.funds < 0) { S.bankrupt = true; pushArticle({ tag: '경영', title: `${shortTeam(me.name)} 파산`, sub: '구단 운영 불가', body: `${me.name}${hasBatchim(me.name) ? '은' : '는'} 선수를 팔고도 빚을 갚지 못해 파산했다.` }); }
   }
   // 계약 만료: 시즌이 끝나면 계약이 끝나는 선수는 한마디로 요구 조건을 말함 (수락 / 깎아 보기 / 결별). AI 구단은 자동 재계약
   const talkQuote = (p, ask, years) => {
@@ -35805,7 +35825,7 @@ function createService(seed) {
     const pl = Object.values(S.players).map(p => [p.id, p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era, p.fatigue, p.first || 0, p.last || 0, p.most || '',
       p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookie ? 1 : 0, p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
     const teams = S.teams.map(t => ({ id: t.id, name: t.name, user: t.user, group: t.group, league: t.league, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak, roster: t.roster.map(p => p.id) }));
-    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], funds: S.funds || 0, ledger: S.ledger || [], plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
+    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], funds: S.funds || 0, ledger: S.ledger || [], bankrupt: !!S.bankrupt, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
       devReport: S.devReport || null, mode: S.mode, year: S.year, length: S.length, difficulty: S.difficulty, day: S.day, tp: S.tp, done: S.done, champion: S.champion,
       recent: S.recent, news: S.news, schedule: S.schedule, stats: S.stats, players: pl, teams };
   }
@@ -35826,7 +35846,7 @@ function createService(seed) {
       if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.bats = b.bats; p.throws = b.throws; p.en = b.en; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
     });
     const teams = o.teams.map(t => ({ group: '', league: o.league || 'KBO', ...t, roster: t.roster.map(id => players[id]).filter(Boolean) }));
-    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], funds: o.funds || 0, ledger: o.ledger || [], plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
+    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], funds: o.funds || 0, ledger: o.ledger || [], bankrupt: !!o.bankrupt, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
       voices: o.voices || [], trades: o.trades || [], draft: o.draft && o.draft.pool.every(r => DB_BY_ID.has(r[8] || r[0])) ? o.draft : null,   // 옛 가상 신인 드래프트 저장은 버림
       devReport: o.devReport || null, offers: o.offers || [], offerDay: o.offerDay || 0,
       mode: o.mode || 'current', year: o.year, length: o.length, difficulty: o.difficulty, day: o.day, tp: o.tp, done: o.done, champion: o.champion,
@@ -35846,6 +35866,7 @@ function createService(seed) {
       const lg = LEAGUE_KEYS.includes(body.league) ? body.league : 'KBO';
       res = [200, { league: lg, teams: teamPreview(lg, ['legend', 'year'].includes(body.mode) ? body.mode : 'current', body.year) }];
     }
+    else if (key === 'POST api/season/new' && body.keep && S.bankrupt) res = [409, { error: '구단이 파산했습니다. 새 게임으로 다시 시작하세요.' }];
     else if (key === 'POST api/season/new') {
       newSeason({ length: Number(body.length || 36), team: body.team || null,
         difficulty: DIFFICULTY[body.difficulty] ? body.difficulty : 'NORMAL', keep: !!body.keep,
@@ -37439,6 +37460,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) retr
   function renderFinance() {
     const f = api('GET', '/api/finance');
     $('finBox').innerHTML = [['구단자금', f.text.funds], ['시즌 기대수익', f.text.expected], ['다음 시즌 운영비(연봉 총액)', f.text.payroll], ['예비자금', f.text.reserve]].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+    $('finWarn').innerHTML = f.bankrupt ? '<div class="banner alert">💀 구단이 파산했습니다. 새 게임으로 다시 시작하세요.</div>' : f.danger ? '<div class="banner alert">⚠ 재정 위험: 이대로면 시즌 말 적자로 자금이 바닥납니다. 고연봉 선수를 정리하세요 (자금이 마이너스가 되면 비싼 선수부터 강제 매각, 그래도 안 되면 파산).</div>' : '';
     $('finLast').textContent = f.last ? `${f.last.year} 시즌 결산: 수입 ${money(f.last.revenue)} − 연봉 ${money(f.last.payroll)} = ${f.last.net >= 0 ? '+' : ''}${money(f.last.net)}${f.last.champ ? ' (우승 보너스 포함)' : ''}` : '시즌이 끝나면 수입과 선수단 연봉이 정산됩니다. 수입은 팀 성적(승률)에 따라 달라집니다.';
     $('finLedger').innerHTML = f.ledger.length ? '<b>💰 자금 내역 (최근)</b>' + f.ledger.map(l => `<div class="newsline" style="display:flex;justify-content:space-between;gap:8px"><span>${l.year}년 ${l.day}일 · ${esc(l.label)}</span><b style="color:${l.amount < 0 ? 'var(--red)' : 'var(--led)'};white-space:nowrap">${l.amount < 0 ? '−' : '+'}${l.text}</b></div>`).join('') : '';
     $('talkTitle').textContent = f.talks.length ? `📝 계약 협상 ${f.talks.length}건 — 계약이 끝나는 선수들이 요구 조건을 말합니다 (다음 시즌을 시작하면 남은 협상은 자동 처리)` : '📝 계약 협상 — 지금 협상할 선수가 없습니다 (시즌이 끝나면 계약이 끝나는 선수가 나옵니다)';
