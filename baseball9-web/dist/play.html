@@ -457,6 +457,8 @@
         </div>
         <div class="panel ltd" id="ltDetail"></div>
       </div>
+      <label class="lbl" id="rotRow" style="display:flex;align-items:center;gap:8px;margin-top:10px"><input type="checkbox" id="rotChk"> 선발 자동 로테이션 (끄면 내가 지정한 선발 투수가 계속 나옵니다)</label>
+      <p class="muted" id="starterWarn" style="margin:6px 0 0"></p>
       <div class="row" style="margin-top:12px">
         <button class="gold" id="btnStart">▶ 경기 시작</button>
         <button id="btnAutoLineup">포지션 맞춰 자동 구성</button>
@@ -34254,7 +34256,7 @@ function createService(seed) {
       stats: {}, tp: keep && S ? S.tp : 10, recent: [], news: [], done: false, champion: null,
       allStar: { day: length >= 18 ? Math.floor(length / 2) : -1, done: false, result: null },
       intl: S && S.intl || null, voices: carry ? carry.voices : [], trades: carry ? carry.trades : [],
-      draft: null, devReport, offers: [], offerDay: 0, funds: keep && S ? S.funds : 0, talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [],
+      draft: null, devReport, offers: [], offerDay: 0, plan: keep && S ? S.plan : null, funds: keep && S ? S.funds : 0, talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [],
     };
     prevLeader = null;
     teams.forEach(t => t.roster.forEach(ensurePay));
@@ -34306,6 +34308,41 @@ function createService(seed) {
     return [...firstTeam(t).filter(p => p.isPitcher)].sort((a, b) => a.fatigue - b.fatigue)[0];
   }
 
+  // ── 내 라인업 계획: 내가 정한 타순·수비 위치·선발 투수를 저장해 두고, 자동 진행·코치 경기에서도 그대로 씀.
+  // 빠진 선수(2군행·은퇴·방출)만 같은 자리에서 벤치 선수로 바꿈. 타순은 능력치 순으로 다시 짜지 않음
+  function userPlan() {
+    const t = myTeam(), hit = hitters(t), P = S.plan = S.plan || { lineup: null, positions: {}, starter: null, rotation: false };
+    if (!P.lineup || P.lineup.length !== 9) P.lineup = autoLineup(t).map(p => p.id);                      // 처음 한 번만 자동 구성
+    const have = id => hit.find(p => p.id === id);
+    if (P.lineup.some(id => !have(id))) {                                                                    // 빠진 자리만 교체
+      const used = new Set(P.lineup.filter(have));
+      P.lineup = P.lineup.map(id => {
+        if (have(id)) return id;
+        const slot = (P.positions || {})[id], cand = hit.filter(p => !used.has(p.id)).sort((a, b) => (b.pos === (slot === 'DH' ? '' : slot) ? 1 : 0) - (a.pos === (slot === 'DH' ? '' : slot) ? 1 : 0) || b.effOvr - a.effOvr)[0];
+        if (!cand) return id;
+        used.add(cand.id); if (slot) P.positions[cand.id] = slot; delete P.positions[id];
+        return cand.id;
+      });
+    }
+    const lineup = P.lineup.map(have).filter(Boolean);
+    const pit = firstTeam(t).filter(p => p.isPitcher);
+    let starter = P.rotation ? null : pit.find(p => p.id === P.starter);
+    if (!starter) { starter = pickStarter(t); if (!P.rotation) P.starter = starter && starter.id; }       // 로테이션 모드면 매일 피로가 적은 선발을 자동 선택
+    return { lineup: lineup.length === 9 ? lineup : null, starter, positions: P.positions || {} };
+  }
+  function savePlan(body) {
+    const P = S.plan = S.plan || { lineup: null, positions: {}, starter: null, rotation: false }, hit = hitters(myTeam());
+    if (body.auto) { P.lineup = autoLineup(myTeam()).map(p => p.id); P.positions = {}; }                  // '포지션 맞춰 자동 구성'
+    if (Array.isArray(body.lineup) && body.lineup.length === 9 && body.lineup.every(id => hit.some(p => p.id === id))) P.lineup = [...body.lineup];
+    if (body.positions) P.positions = cleanPositions(body.positions);
+    if (body.starter && firstTeam(myTeam()).some(p => p.id === body.starter && p.isPitcher)) P.starter = body.starter;
+    if (body.rotation !== undefined) P.rotation = !!body.rotation;
+    dirty = true;
+  }
+  function planView() {
+    const u = userPlan(), P = S.plan;
+    return { lineup: (u.lineup || []).map(p => p.id), positions: P.positions || {}, starter: u.starter ? u.starter.id : null, rotation: !!P.rotation };
+  }
   function buildGame(homeT, awayT, { lineup, starter, difficulty } = {}) {
     // 엔진에서는 항상 "mine"=먼저 공격(초), "theirs"=나중 공격(말). 사용자 팀은 언제나 mine.
     const gs = new GameState(homeT.name, awayT.name);
@@ -34567,7 +34604,7 @@ function createService(seed) {
       teamName: m.name, record: { wins: m.w, losses: m.l },
       roster: m.roster.map(p => { joinMyTeam(p); const row = p.isPitcher ? pitRow(p) : batRow(p); return { ...p.toDict(), trainCost: trainCost(p), mood: moodOf(p.morale), stat: row || null, season: statLine(p), level: levelOf(p), salaryText: money((ensurePay(p), p.salary)) }; }),
       recent: S.recent.slice(-5), opponents: [], difficulties: Object.entries(DIFFICULTY).map(([id, v]) => ({ id, label: v[1] })),
-      tp: S.tp,
+      tp: S.tp, plan: planView(),
     };
   }
 
@@ -34682,11 +34719,13 @@ function createService(seed) {
     if (body.lineup && body.lineup.length) {
       lineup = body.lineup.map(id => m.roster.find(p => p.id === id));
       if (lineup.length !== 9 || lineup.some(p => !p || p.isPitcher)) return [400, { error: '타순은 야수 9명이어야 합니다.' }];
+      savePlan(body);                                  // 내가 정한 라인업·선발·수비 위치를 저장해 이후 경기에도 그대로 사용
     }
-    const starter = body.starter ? m.roster.find(p => p.id === body.starter && p.isPitcher) : null;
+    if (!lineup) { const up = userPlan(); lineup = up.lineup; }
+    const starter = body.starter ? m.roster.find(p => p.id === body.starter && p.isPitcher) : userPlan().starter;
     games.clear();                                   // 하루에 진행 중인 경기는 하나
     const engine = buildGame(m, opp, { lineup, starter, difficulty: S.difficulty });
-    const g = { id: newId() + newId(), engine, finished: false, kind: 'season', title: `${S.day + 1}일차 정규시즌`, positions: cleanPositions(body.positions) };
+    const g = { id: newId() + newId(), engine, finished: false, kind: 'season', title: `${S.day + 1}일차 정규시즌`, positions: cleanPositions(body.positions && Object.keys(body.positions).length ? body.positions : (S.plan || {}).positions) };
     games.set(g.id, g);
     return [200, { state: stateDict(g), lines: linesOut(engine.drainQueue()) }];
   }
@@ -34743,7 +34782,8 @@ function createService(seed) {
     for (let i = 0; i < days && !S.done; i++) {
       if (allStarDue()) { stoppedForAllStar = true; break; }     // 올스타전 앞에서 멈춤
       if (isBye()) { finishDay(null); continue; }
-      const e = buildGame(myTeam(), team(todayMatch()), { difficulty: S.difficulty });
+      const up = userPlan();
+      const e = buildGame(myTeam(), team(todayMatch()), { difficulty: S.difficulty, lineup: up.lineup, starter: up.starter });
       e.autoMine = true;
       e.run(MODE.GAME);
       const r = { opponent: e.gs.opponent, score: `${e.gs.mine.score}:${e.gs.theirs.score}`, result: e.gs.mine.score > e.gs.theirs.score ? '승' : '패' };
@@ -35073,12 +35113,14 @@ function createService(seed) {
     });
     first = firstTeam(t);
     while (first.length > FIRST_MAX) {            // 정원 초과 → 가장 약한 선수를 2군으로 (최소 인원 유지)
-      const w = [...first].sort((a, b) => a.effOvr - b.effOvr).find(p => minOk(first, p.isPitcher) > (p.isPitcher ? 5 : 9));
+      const keepIds = t.user && S.plan ? new Set([...(S.plan.lineup || []), S.plan.starter]) : new Set();         // 내가 짠 라인업·선발은 자동으로 2군에 보내지 않음
+      const w = [...first].sort((a, b) => a.effOvr - b.effOvr).find(p => !keepIds.has(p.id) && minOk(first, p.isPitcher) > (p.isPitcher ? 5 : 9));
       if (!w) break; demote(t, w); first = firstTeam(t);
     }
     farmOf(t).sort((a, b) => b.ovr - a.ovr).forEach(c => {
       first = firstTeam(t);
-      const w = [...first.filter(p => p.isPitcher === c.isPitcher)].sort((a, b) => a.ovr - b.ovr)[0];      // 같은 역할의 가장 약한 1군 선수
+      const keepSet = t.user && S.plan ? new Set([...(S.plan.lineup || []), S.plan.starter]) : new Set();
+      const w = [...first.filter(p => p.isPitcher === c.isPitcher && !keepSet.has(p.id))].sort((a, b) => a.ovr - b.ovr)[0];      // 같은 역할의 가장 약한 1군 선수 (내 라인업·선발 제외)
       if (first.length < FIRST_MAX) { if (!w || c.ovr >= w.ovr - 2) promote(t, c, '1군 정원에 여유가 있어 실력을 인정받아 올라왔다.'); return; }
       if (w && c.ovr >= w.ovr + 3) { demote(t, w); promote(t, c, `${w.name} 선수보다 능력치가 앞서 1군으로 올라왔다.`); }
     });
@@ -35636,7 +35678,7 @@ function createService(seed) {
     const pl = Object.values(S.players).map(p => [p.id, p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era, p.fatigue, p.first || 0, p.last || 0, p.most || '',
       p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookie ? 1 : 0, p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
     const teams = S.teams.map(t => ({ id: t.id, name: t.name, user: t.user, group: t.group, league: t.league, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak, roster: t.roster.map(p => p.id) }));
-    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], funds: S.funds || 0, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
+    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], funds: S.funds || 0, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
       devReport: S.devReport || null, mode: S.mode, year: S.year, length: S.length, difficulty: S.difficulty, day: S.day, tp: S.tp, done: S.done, champion: S.champion,
       recent: S.recent, news: S.news, schedule: S.schedule, stats: S.stats, players: pl, teams };
   }
@@ -35657,7 +35699,7 @@ function createService(seed) {
       if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
     });
     const teams = o.teams.map(t => ({ group: '', league: o.league || 'KBO', ...t, roster: t.roster.map(id => players[id]).filter(Boolean) }));
-    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], funds: o.funds || 0, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
+    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], funds: o.funds || 0, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
       voices: o.voices || [], trades: o.trades || [], draft: o.draft && o.draft.pool.every(r => DB_BY_ID.has(r[8] || r[0])) ? o.draft : null,   // 옛 가상 신인 드래프트 저장은 버림
       devReport: o.devReport || null, offers: o.offers || [], offerDay: o.offerDay || 0,
       mode: o.mode || 'current', year: o.year, length: o.length, difficulty: o.difficulty, day: o.day, tp: o.tp, done: o.done, champion: o.champion,
@@ -35715,6 +35757,7 @@ function createService(seed) {
     else if (key === 'POST api/release') res = release(body);
     else if (key === 'POST api/retire') res = retireNow(body);
     else if (key === 'POST api/farm') res = farmMove(body);
+    else if (key === 'POST api/plan') { savePlan(body); res = [200, { plan: planView() }]; }
     else if (key === 'GET api/finance') res = [200, { ...financeView(), talks: (S.talks || []).map(t => ({ ...t, askText: money(t.ask), oldText: money(t.old), bonusText: money(t.bonus) })) }];
     else if (key === 'POST api/contract') res = contractAct(body);
     else if (key === 'GET api/scouts') res = [200, { scouts: scoutInfo(), funds: S.funds, fundsText: money(S.funds), found: foundPlayers().length }];
@@ -36002,7 +36045,8 @@ function createService(seed) {
 
   // ── 경기 준비 ──
   const POS_KO = { C: '포수', '1B': '1루수', '2B': '2루수', '3B': '3루수', SS: '유격수', LF: '좌익수', CF: '중견수', RF: '우익수', DH: '지명타자' };
-  let selPlayer = null, starterId = null, setupKind = 'season', manualPos = {};
+  let selPlayer = null, starterId = null, setupKind = 'season', manualPos = {}, rotation = false;
+  function savePlan() { if (setupKind !== 'season') return; try { api('POST', '/api/plan', { lineup: manualLineup, positions: manualPos, starter: starterId, rotation }); save(); } catch (e) { /* 저장 실패는 무시 */ } }
   function openSetup(kind) {                 // 올스타·국가대표 경기도 라인업 관리 화면을 거침
     try { api('POST', '/api/setup', { kind }); } catch (e) { toast(e.message); return; }
     setupKind = kind; manualLineup = null; manualPos = {}; starterId = null; selPlayer = null;
@@ -36026,7 +36070,13 @@ function createService(seed) {
     const hitters = league.roster.filter(p => p.pos !== 'SP' && p.pos !== 'RP' && !p.farm);
     const pitchers = league.roster.filter(p => (p.pos === 'SP' || p.pos === 'RP') && !p.farm);
     const farmers = league.roster.filter(p => p.farm);
+    if (setupKind === 'season' && league.plan) {              // 내 라인업 계획은 서버에 저장돼 있어서 자동으로 바뀌지 않음 (빠진 선수만 교체됨)
+      if (!manualLineup || manualLineup.some(id => !hitters.find(p => p.id === id))) { manualLineup = [...league.plan.lineup]; manualPos = { ...league.plan.positions }; starterId = league.plan.starter; }
+      rotation = !!league.plan.rotation;
+      if (rotation) starterId = league.plan.starter;                  // 자동 로테이션 모드: 오늘 자동으로 정해진 선발
+    }
     if (!manualLineup || manualLineup.some(id => !hitters.find(p => p.id === id))) { manualLineup = positionalLineup(hitters).map(p => p.id); manualPos = {}; }
+    if (setupKind === 'season' && league.plan && !pitchers.find(p => p.id === starterId)) starterId = league.plan.starter;
     if (!starterId || !pitchers.find(p => p.id === starterId)) starterId = ([...pitchers].sort((a, b) => (a.pos === 'SP' ? 0 : 1) - (b.pos === 'SP' ? 0 : 1) || a.fatigue - b.fatigue)[0] || {}).id;
     const avg = p => p.stat && p.stat.ab ? p.stat.avg.toFixed(3).replace(/^0/, '') : '-';
     manualPos = resolvePositions(manualLineup.map(byId), manualPos);        // 내가 정한 수비 위치 유지, 빠진 선수는 자동 배정
@@ -36046,6 +36096,9 @@ function createService(seed) {
     const lack = Object.keys(want).filter(pos => have(pos) < want[pos]).map(pos => have(pos) === 0 ? `${labels[pos]} 없음` : `${labels[pos]} ${have(pos)}/${want[pos]}명`);
     const extra = Object.keys(want).reduce((a, pos) => a + Math.max(0, have(pos) - want[pos]), 0);
     $('lineupWarn').textContent = lack.length || extra > 1 ? `⚠ 포지션 불균형: ${lack.join(' · ') || '같은 포지션 중복'} — 선수를 눌러 교체하거나 "포지션 맞춰 자동 구성"을 누르세요. (수비 위치는 표에서 직접 바꿀 수 있습니다)` : '✔ 포지션이 맞습니다 (포수·내야 4·외야 3 + 지명타자).';
+    $('rotRow').hidden = setupKind !== 'season'; $('rotChk').checked = rotation;
+    const sp = byId(starterId);
+    $('starterWarn').textContent = setupKind === 'season' && sp && sp.fatigue >= 50 ? `⚠ 선발 ${sp.name}의 피로가 ${sp.fatigue}%입니다. 피로가 높으면 능력이 떨어집니다 — 다른 선발을 지정하거나 자동 로테이션을 켜세요.` : '';
     // 클릭: 선택 → 다른 선수 클릭 시 교체
     const handle = tr => {
       const id = tr.dataset.id, a = selPlayer;
@@ -36055,7 +36108,7 @@ function createService(seed) {
         if (ia >= 0 && ib >= 0) [manualLineup[ia], manualLineup[ib]] = [manualLineup[ib], manualLineup[ia]];
         else if (ia >= 0) { manualPos[id] = manualPos[a]; delete manualPos[a]; manualLineup[ia] = id; }
         else if (ib >= 0) { manualPos[a] = manualPos[id]; delete manualPos[id]; manualLineup[ib] = a; }
-        selPlayer = id;
+        selPlayer = id; savePlan();
       } else selPlayer = a === id ? null : id;
       renderSetup();
     };
@@ -36066,7 +36119,7 @@ function createService(seed) {
         const id = sel.dataset.id, to = sel.value, from = manualPos[id];
         const other = Object.keys(manualPos).find(k => k !== id && manualPos[k] === to && manualLineup.includes(k));
         if (other) manualPos[other] = from;
-        manualPos[id] = to;
+        manualPos[id] = to; savePlan();
         renderSetup();
       };
     });
@@ -36078,7 +36131,7 @@ function createService(seed) {
       $('ltDetail').innerHTML = `<div class="ph" style="display:flex;gap:10px;align-items:center"><i class="badge" style="background:${teamColor(league.teamName)}">${esc(badgeText(league.teamName))}</i><div style="min-width:0"><div style="font-weight:800;font-size:16px">${esc(p.name)}</div><div class="muted">${esc(p.pos)} · ${p.age}세</div></div><div style="margin-left:auto;text-align:center;font-weight:800;font-size:22px;line-height:1">${p.effOvr}<small style="display:block;font-size:10px;color:var(--muted)">OVR</small></div></div>` +
         `<div class="kv" style="display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin-top:12px"><span class="muted">잠재력</span><b style="text-align:right">${p.potential}</b><span class="muted">시즌</span><b style="text-align:right;font-weight:600">${esc(p.season || '기록 없음')}</b><span class="muted">피로</span><b style="text-align:right">${p.fatigue}%</b><span class="muted">사기</span><b style="text-align:right">${esc(p.mood || '')} ${p.morale ?? ''}</b><span class="muted">성장</span><b style="text-align:right">Lv ${p.xpLv} · ${p.xp}/${p.xpNeed}</b><span class="muted">연봉</span><b style="text-align:right">${esc(p.salaryText || '')} · 계약 ${p.contract}년</b></div>` + xpBar(p) + skillHtml(p.pos, p.sub) +
         (isP ? `<button class="gold" style="width:100%;margin-top:12px" id="btnMakeStarter" ${starterId === p.id ? 'disabled' : ''}>${starterId === p.id ? '현재 선발' : '선발 투수로 지정'}</button>` : '');
-      const mk = $('btnMakeStarter'); if (mk) mk.onclick = () => { starterId = p.id; renderSetup(); };
+      const mk = $('btnMakeStarter'); if (mk) mk.onclick = () => { starterId = p.id; rotation = false; savePlan(); renderSetup(); };
       if (setupKind === 'season') {                // 1군/2군 이동, 은퇴, 방출 (은퇴·방출은 한 번 더 눌러 확정)
         const mv = document.createElement('button');
         mv.className = 'sm'; mv.style.cssText = 'width:100%;margin-top:8px'; mv.textContent = p.farm ? '⬆ 1군 콜업' : '⬇ 2군으로 내리기';
@@ -36106,7 +36159,8 @@ function createService(seed) {
     }
   }
   function mkBtn(text, fn) { const b = document.createElement('button'); b.className = 'sm'; b.textContent = text; b.onclick = fn; return b; }
-  $('btnAutoLineup').onclick = () => { manualLineup = null; manualPos = {}; selPlayer = null; renderSetup(); };
+  $('rotChk').onchange = () => { rotation = $('rotChk').checked; savePlan(); renderSetup(); };
+  $('btnAutoLineup').onclick = () => { manualLineup = null; manualPos = {}; selPlayer = null; if (setupKind === 'season') { try { api('POST', '/api/plan', { auto: true }); save(); } catch (e) { toast(e.message); } } renderSetup(); };
 
   function startGame(body) {
     try {

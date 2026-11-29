@@ -826,3 +826,43 @@ test('도루: 성공 확률은 주자·포수·투수·베이스에 따라 달�
   const rate = sb / (sb + cs);
   assert.ok(rate > 0.55 && rate < 0.85, '도루 성공률 ' + rate.toFixed(2));
 });
+
+test('내 라인업은 자동으로 바뀌지 않음: 타순·수비 위치·선발 투수가 자동 진행 경기에서도 유지', () => {
+  const svc = createService(100);
+  svc.dispatch('POST', '/api/season/new', { league: 'KBO', length: 72, team: '삼성라이온즈' });
+  const S = svc.state, me = S.teams[0];
+  let lg = svc.dispatch('GET', '/api/league').payload;
+  const hit = lg.roster.filter(p => p.pos !== 'SP' && p.pos !== 'RP' && !p.farm), sps = lg.roster.filter(p => p.pos === 'SP');
+  const order = hit.slice(0, 9).map(p => p.id).reverse();            // 일부러 능력치 역순
+  const starter = sps[sps.length - 1].id;                               // 일부러 가장 약한 선발
+  svc.dispatch('POST', '/api/plan', { lineup: order, starter, positions: { [order[0]]: 'DH' } });
+  // 자동 진행(코치) 5일 후에도 같은 타순·선발이 그대로
+  svc.dispatch('POST', '/api/season/quick', { days: 5 });
+  lg = svc.dispatch('GET', '/api/league').payload;
+  assert.strictEqual(JSON.stringify(lg.plan.lineup), JSON.stringify(order), '타순이 능력치 순으로 재정렬되지 않음');
+  assert.strictEqual(lg.plan.starter, starter, '지정한 선발이 그대로');
+  const g = svc.dispatch('POST', '/api/game', {}).payload.state;        // 라인업을 안 보내도 저장된 계획 사용
+  assert.strictEqual(JSON.stringify(g.lineup.map(p => p.id)), JSON.stringify(order));
+  assert.strictEqual(g.myPitcher.id, starter);
+  assert.strictEqual(g.lineup[0].slot, 'DH');
+  // 저장/불러오기 후에도 유지
+  const svc2 = createService(1);
+  assert.ok(svc2.importState(JSON.parse(JSON.stringify(svc.exportState()))));
+  assert.strictEqual(JSON.stringify(svc2.dispatch('GET', '/api/league').payload.plan.lineup), JSON.stringify(order));
+  // 2군행·방출로 빠진 선수만 같은 자리에서 교체되고 나머지 순서는 유지
+  const gone = order[3];
+  svc.dispatch('POST', '/api/farm', { id: gone, up: false });
+  const after = svc.dispatch('GET', '/api/league').payload.plan.lineup;
+  assert.ok(!after.includes(gone) && after.length === 9);
+  assert.strictEqual(JSON.stringify(after.filter((x, i) => i !== 3)), JSON.stringify(order.filter((x, i) => i !== 3)), '다른 선수들의 타순은 그대로');
+  // 자동 로테이션을 켜면 피로가 적은 선발로 바뀜, 끄면 다시 고정
+  me.roster.filter(p => p.pos === 'SP').forEach(p => { p.setFatigue(70); });
+  me.roster.find(p => p.pos === 'SP' && p.id !== starter).setFatigue(0);
+  svc.dispatch('POST', '/api/plan', { rotation: true });
+  assert.notStrictEqual(svc.dispatch('GET', '/api/league').payload.plan.starter, starter, '로테이션 모드에서는 쉰 선발이 선택됨');
+  svc.dispatch('POST', '/api/plan', { rotation: false, starter });
+  assert.strictEqual(svc.dispatch('GET', '/api/league').payload.plan.starter, starter);
+  // 자동 구성 버튼
+  svc.dispatch('POST', '/api/plan', { auto: true });
+  assert.strictEqual(svc.dispatch('GET', '/api/league').payload.plan.lineup.length, 9);
+});

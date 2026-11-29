@@ -457,6 +457,8 @@
         </div>
         <div class="panel ltd" id="ltDetail"></div>
       </div>
+      <label class="lbl" id="rotRow" style="display:flex;align-items:center;gap:8px;margin-top:10px"><input type="checkbox" id="rotChk"> 선발 자동 로테이션 (끄면 내가 지정한 선발 투수가 계속 나옵니다)</label>
+      <p class="muted" id="starterWarn" style="margin:6px 0 0"></p>
       <div class="row" style="margin-top:12px">
         <button class="gold" id="btnStart">▶ 경기 시작</button>
         <button id="btnAutoLineup">포지션 맞춰 자동 구성</button>
@@ -946,7 +948,8 @@
 
   // ── 경기 준비 ──
   const POS_KO = { C: '포수', '1B': '1루수', '2B': '2루수', '3B': '3루수', SS: '유격수', LF: '좌익수', CF: '중견수', RF: '우익수', DH: '지명타자' };
-  let selPlayer = null, starterId = null, setupKind = 'season', manualPos = {};
+  let selPlayer = null, starterId = null, setupKind = 'season', manualPos = {}, rotation = false;
+  function savePlan() { if (setupKind !== 'season') return; try { api('POST', '/api/plan', { lineup: manualLineup, positions: manualPos, starter: starterId, rotation }); save(); } catch (e) { /* 저장 실패는 무시 */ } }
   function openSetup(kind) {                 // 올스타·국가대표 경기도 라인업 관리 화면을 거침
     try { api('POST', '/api/setup', { kind }); } catch (e) { toast(e.message); return; }
     setupKind = kind; manualLineup = null; manualPos = {}; starterId = null; selPlayer = null;
@@ -970,7 +973,13 @@
     const hitters = league.roster.filter(p => p.pos !== 'SP' && p.pos !== 'RP' && !p.farm);
     const pitchers = league.roster.filter(p => (p.pos === 'SP' || p.pos === 'RP') && !p.farm);
     const farmers = league.roster.filter(p => p.farm);
+    if (setupKind === 'season' && league.plan) {              // 내 라인업 계획은 서버에 저장돼 있어서 자동으로 바뀌지 않음 (빠진 선수만 교체됨)
+      if (!manualLineup || manualLineup.some(id => !hitters.find(p => p.id === id))) { manualLineup = [...league.plan.lineup]; manualPos = { ...league.plan.positions }; starterId = league.plan.starter; }
+      rotation = !!league.plan.rotation;
+      if (rotation) starterId = league.plan.starter;                  // 자동 로테이션 모드: 오늘 자동으로 정해진 선발
+    }
     if (!manualLineup || manualLineup.some(id => !hitters.find(p => p.id === id))) { manualLineup = positionalLineup(hitters).map(p => p.id); manualPos = {}; }
+    if (setupKind === 'season' && league.plan && !pitchers.find(p => p.id === starterId)) starterId = league.plan.starter;
     if (!starterId || !pitchers.find(p => p.id === starterId)) starterId = ([...pitchers].sort((a, b) => (a.pos === 'SP' ? 0 : 1) - (b.pos === 'SP' ? 0 : 1) || a.fatigue - b.fatigue)[0] || {}).id;
     const avg = p => p.stat && p.stat.ab ? p.stat.avg.toFixed(3).replace(/^0/, '') : '-';
     manualPos = resolvePositions(manualLineup.map(byId), manualPos);        // 내가 정한 수비 위치 유지, 빠진 선수는 자동 배정
@@ -990,6 +999,9 @@
     const lack = Object.keys(want).filter(pos => have(pos) < want[pos]).map(pos => have(pos) === 0 ? `${labels[pos]} 없음` : `${labels[pos]} ${have(pos)}/${want[pos]}명`);
     const extra = Object.keys(want).reduce((a, pos) => a + Math.max(0, have(pos) - want[pos]), 0);
     $('lineupWarn').textContent = lack.length || extra > 1 ? `⚠ 포지션 불균형: ${lack.join(' · ') || '같은 포지션 중복'} — 선수를 눌러 교체하거나 "포지션 맞춰 자동 구성"을 누르세요. (수비 위치는 표에서 직접 바꿀 수 있습니다)` : '✔ 포지션이 맞습니다 (포수·내야 4·외야 3 + 지명타자).';
+    $('rotRow').hidden = setupKind !== 'season'; $('rotChk').checked = rotation;
+    const sp = byId(starterId);
+    $('starterWarn').textContent = setupKind === 'season' && sp && sp.fatigue >= 50 ? `⚠ 선발 ${sp.name}의 피로가 ${sp.fatigue}%입니다. 피로가 높으면 능력이 떨어집니다 — 다른 선발을 지정하거나 자동 로테이션을 켜세요.` : '';
     // 클릭: 선택 → 다른 선수 클릭 시 교체
     const handle = tr => {
       const id = tr.dataset.id, a = selPlayer;
@@ -999,7 +1011,7 @@
         if (ia >= 0 && ib >= 0) [manualLineup[ia], manualLineup[ib]] = [manualLineup[ib], manualLineup[ia]];
         else if (ia >= 0) { manualPos[id] = manualPos[a]; delete manualPos[a]; manualLineup[ia] = id; }
         else if (ib >= 0) { manualPos[a] = manualPos[id]; delete manualPos[id]; manualLineup[ib] = a; }
-        selPlayer = id;
+        selPlayer = id; savePlan();
       } else selPlayer = a === id ? null : id;
       renderSetup();
     };
@@ -1010,7 +1022,7 @@
         const id = sel.dataset.id, to = sel.value, from = manualPos[id];
         const other = Object.keys(manualPos).find(k => k !== id && manualPos[k] === to && manualLineup.includes(k));
         if (other) manualPos[other] = from;
-        manualPos[id] = to;
+        manualPos[id] = to; savePlan();
         renderSetup();
       };
     });
@@ -1022,7 +1034,7 @@
       $('ltDetail').innerHTML = `<div class="ph" style="display:flex;gap:10px;align-items:center"><i class="badge" style="background:${teamColor(league.teamName)}">${esc(badgeText(league.teamName))}</i><div style="min-width:0"><div style="font-weight:800;font-size:16px">${esc(p.name)}</div><div class="muted">${esc(p.pos)} · ${p.age}세</div></div><div style="margin-left:auto;text-align:center;font-weight:800;font-size:22px;line-height:1">${p.effOvr}<small style="display:block;font-size:10px;color:var(--muted)">OVR</small></div></div>` +
         `<div class="kv" style="display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin-top:12px"><span class="muted">잠재력</span><b style="text-align:right">${p.potential}</b><span class="muted">시즌</span><b style="text-align:right;font-weight:600">${esc(p.season || '기록 없음')}</b><span class="muted">피로</span><b style="text-align:right">${p.fatigue}%</b><span class="muted">사기</span><b style="text-align:right">${esc(p.mood || '')} ${p.morale ?? ''}</b><span class="muted">성장</span><b style="text-align:right">Lv ${p.xpLv} · ${p.xp}/${p.xpNeed}</b><span class="muted">연봉</span><b style="text-align:right">${esc(p.salaryText || '')} · 계약 ${p.contract}년</b></div>` + xpBar(p) + skillHtml(p.pos, p.sub) +
         (isP ? `<button class="gold" style="width:100%;margin-top:12px" id="btnMakeStarter" ${starterId === p.id ? 'disabled' : ''}>${starterId === p.id ? '현재 선발' : '선발 투수로 지정'}</button>` : '');
-      const mk = $('btnMakeStarter'); if (mk) mk.onclick = () => { starterId = p.id; renderSetup(); };
+      const mk = $('btnMakeStarter'); if (mk) mk.onclick = () => { starterId = p.id; rotation = false; savePlan(); renderSetup(); };
       if (setupKind === 'season') {                // 1군/2군 이동, 은퇴, 방출 (은퇴·방출은 한 번 더 눌러 확정)
         const mv = document.createElement('button');
         mv.className = 'sm'; mv.style.cssText = 'width:100%;margin-top:8px'; mv.textContent = p.farm ? '⬆ 1군 콜업' : '⬇ 2군으로 내리기';
@@ -1050,7 +1062,8 @@
     }
   }
   function mkBtn(text, fn) { const b = document.createElement('button'); b.className = 'sm'; b.textContent = text; b.onclick = fn; return b; }
-  $('btnAutoLineup').onclick = () => { manualLineup = null; manualPos = {}; selPlayer = null; renderSetup(); };
+  $('rotChk').onchange = () => { rotation = $('rotChk').checked; savePlan(); renderSetup(); };
+  $('btnAutoLineup').onclick = () => { manualLineup = null; manualPos = {}; selPlayer = null; if (setupKind === 'season') { try { api('POST', '/api/plan', { auto: true }); save(); } catch (e) { toast(e.message); } } renderSetup(); };
 
   function startGame(body) {
     try {
