@@ -425,6 +425,7 @@ function createService(seed) {
   // ── 포스트시즌 (KBO 방식: 상위 5팀 — 와일드카드 결정전 → 준플레이오프 → 플레이오프 → 한국시리즈) ──
   // 상금(만원): 우승·준우승·3위·4위·5위로 차등. 와일드카드는 4위가 1승 어드밴티지(5위는 2연승해야 통과), 준PO·PO 5전 3선승, 결승 7전 4선승
   const POST_PRIZE = [100000, 60000, 35000, 20000, 10000];
+  const POST_MVP = 20000;                                   // 포스트시즌 MVP 상금(만원): 우승팀 선수 중 활약 점수 1위, 소속이 우리 팀이면 지급
   const POST_RANK = ['우승', '준우승', '3위(플레이오프 탈락)', '4위(준플레이오프 탈락)', '5위(와일드카드 탈락)'];
   const postFinalName = () => ({ KBO: '한국시리즈', NPB: '일본시리즈', MLB: '월드시리즈' }[S.league] || '챔피언십 시리즈');
   const postLabel = st => ({ wc: '와일드카드 결정전', semi: '준플레이오프', po: '플레이오프', ks: postFinalName() }[st] || '');
@@ -447,8 +448,19 @@ function createService(seed) {
     const sa = e.gs.mine.score, sb = e.gs.theirs.score, winner = sa > sb ? A : B;
     if (winner === c.a) c.wa++; else c.wb++;
     c.games.push(`${A} ${sa} : ${sb} ${B}`);
+    postPerf(e, A, B, sa > sb);
     if (c.wa >= c.need || c.wb >= c.need) postSeriesDone();
     dirty = true;
+  }
+  function postPerf(e, A, B, aWon) {              // 활약 점수(MVP 선정용): 기록 자체는 중요하지 않아 가볍게만 누적
+    const P = S.post, perf = (P.perf = P.perf || {}), nameOf = id => (S.players[id] || DB_BY_ID.get(String(id).split('@')[0]) || {}).name || id;
+    const add = (id, team, v) => { const x = perf[id] || (perf[id] = { name: nameOf(id), team, score: 0 }); x.score += v; };
+    const idsA = new Set(e.gs.mine.roster.map(p => p.id));
+    e.bat.forEach((b, id) => add(id, idsA.has(id) ? A : B, (b.h || 0) + 2 * (b.hr || 0) + 1.2 * (b.rbi || 0) + 0.5 * (b.r || 0) + 0.5 * (b.bb || 0) + 0.5 * (b.sb || 0)));
+    [[e.gs.mine, A, aWon], [e.gs.theirs, B, !aWon]].forEach(([ts, tn, won]) => {
+      const lines = ts.pitcherLines, top = won && lines.length ? [...lines].sort((x, y) => y.outs - x.outs)[0] : null;
+      lines.forEach(l => add(l.pitcher.id, tn, l.outs / 3 * 0.8 + l.strikeouts * 0.3 - l.runs * 1.2 + (l === top && l.outs >= 12 ? 2 : 0)));
+    });
   }
   function postSeriesDone() {
     const P = S.post, c = P.cur, win = c.wa >= c.need ? c.a : c.b, lose = win === c.a ? c.b : c.a;
@@ -463,7 +475,13 @@ function createService(seed) {
   function finalizePost() {                      // 포스트시즌이 끝나면: 우승·상금·재정 결산·계약·드래프트
     const P = S.post, me = myTeam();
     S.champion = P.champion;
+    const cand = Object.entries(P.perf || {}).filter(([, x]) => x.team === P.champion).sort((a, b) => b[1].score - a[1].score)[0];
+    if (cand) P.mvp = { id: cand[0], name: cand[1].name, team: cand[1].team, score: Math.round(cand[1].score * 10) / 10 };
     pushArticle({ tag: '시즌', title: `${shortTeam(S.champion)}, ${S.year} ${postFinalName()} 우승`, sub: `${S.length}경기 정규시즌 + 포스트시즌`, body: `${josa(S.champion, '이', '가')} ${S.year} 시즌 정상에 올랐다. 우리 팀 ${me.name}은(는) 정규시즌 ${standings().find(r => r.user).rank}위${P.ranks[me.name] ? `, 포스트시즌 ${POST_RANK[P.ranks[me.name] - 1]}` : ''}로 시즌을 마쳤다.` });
+    if (P.mvp) {
+      pushArticle({ tag: '포스트시즌', title: `${P.mvp.name}, ${S.year} ${postFinalName()} MVP`, sub: `${P.mvp.team} · 활약 점수 ${P.mvp.score}`, body: `${P.mvp.team}의 ${P.mvp.name}${hasBatchim(P.mvp.name) ? '이' : '가'} ${S.year} 포스트시즌 MVP로 선정됐다.` });
+      if (P.mvp.team === me.name) { fund(POST_MVP, `포스트시즌 MVP 상금 · ${P.mvp.name}`); const mp = S.players[P.mvp.id]; if (mp) { mp.morale = Math.min(100, (mp.morale === undefined ? 60 : mp.morale) + 15); gainXp(mp, 60); voice(mp, 'MVP까지 받다니… 감독님 덕분입니다!', 'happy'); } }
+    }
     const rk = P.ranks[me.name];
     if (rk) fund(POST_PRIZE[rk - 1], `포스트시즌 상금 · ${POST_RANK[rk - 1]}`);
     settleFinance();                       // 수입·연봉 정산
@@ -480,7 +498,7 @@ function createService(seed) {
       seeds: P.seeds.map((n, i) => { const r = st.find(x => x.name === n) || {}; return { seed: i + 1, name: n, w: r.w, l: r.l, mine: n === me, rank: P.ranks[n] || null }; }),
       cur: c && { label: c.label, a: c.a, b: c.b, wa: c.wa, wb: c.wb, need: c.need, games: c.games },
       history: P.series.map(x => ({ label: x.label, a: x.a, b: x.b, wa: x.wa, wb: x.wb, winner: x.winner, games: x.games })).reverse(),
-      champion: P.champion, myRank: P.ranks[me] || null, next: us ? { opponent: us.a === me ? us.b : us.a, label: us.label, score: `${us.a === me ? us.wa : us.wb}-${us.a === me ? us.wb : us.wa}` } : null,
+      champion: P.champion, mvp: P.mvp || null, mvpPrize: money(POST_MVP), myRank: P.ranks[me] || null, next: us ? { opponent: us.a === me ? us.b : us.a, label: us.label, score: `${us.a === me ? us.wa : us.wb}-${us.a === me ? us.wb : us.wa}` } : null,
       prizes: POST_PRIZE.map((v, i) => ({ rank: i + 1, label: POST_RANK[i], amount: v, text: money(v), team: Object.keys(P.ranks).find(n => P.ranks[n] === i + 1) || null })),
     };
   }

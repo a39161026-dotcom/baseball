@@ -1094,6 +1094,8 @@ test('포스트시즌: 상위 5팀 와일드카드 → 준PO → PO → 한국�
   const mine = v.seeds.find(t => t.mine);
   if (mine) assert.ok(fin.ledger.some(l => /포스트시즌 상금/.test(l.label)), '진출팀은 상금 지급');
   assert.ok(svc.dispatch('GET', '/api/articles').payload.articles.some(a => a.tag === '포스트시즌'));
+  assert.ok(v.mvp && v.mvp.name && v.mvp.team === v.champion, 'MVP는 우승팀 선수');
+  if (v.mvp.team === v.seeds.find(t => t.mine)?.name) assert.ok(fin.ledger.some(l => /MVP 상금/.test(l.label)), '우리 팀 MVP면 상금');
   const st = JSON.parse(JSON.stringify(svc.exportState())), svc2 = createService(1);
   assert.ok(svc2.importState(st));
   assert.strictEqual(svc2.dispatch('GET', '/api/post').payload.champion, v.champion);

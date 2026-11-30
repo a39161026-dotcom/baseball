@@ -1423,13 +1423,13 @@
     if (!s.post) { box.hidden = true; return; }
     const v = api('GET', '/api/post');
     box.hidden = false;
-    $('postTitle').textContent = `🏆 포스트시즌 · ${v.done ? (v.champion ? `${v.finalName} 우승: ${v.champion}` : '종료') : v.stageLabel}${v.myRank ? ` · 우리 팀 ${v.myRank}위` : ''}`;
+    $('postTitle').textContent = `🏆 포스트시즌 · ${v.done ? (v.champion ? `${v.finalName} 우승: ${v.champion}${v.mvp ? ' · MVP ' + v.mvp.name : ''}` : '종료') : v.stageLabel}${v.myRank ? ` · 우리 팀 ${v.myRank}위` : ''}`;
     $('postSeeds').innerHTML = '<div class="muted" style="margin-bottom:4px">진출 5팀 (정규시즌 순위순)</div>' + v.seeds.map(t => `<div class="newsline" style="display:flex;justify-content:space-between"><span>${t.seed}위 <b style="${t.mine ? 'color:var(--gold)' : ''}">${esc(t.name)}</b> <span class="muted">${t.w}승 ${t.l}패</span></span><b>${t.rank === 1 ? '🏆 우승' : t.rank ? t.rank + '위' : ''}</b></div>`).join('');
     $('postCur').innerHTML = v.cur ? `<div style="font-weight:800;color:var(--gold)">${esc(v.cur.label)} <span class="muted" style="font-weight:400">(${v.cur.need}선승)</span></div><div style="font-size:18px;margin:4px 0">${esc(v.cur.a)} <b>${v.cur.wa}</b> : <b>${v.cur.wb}</b> ${esc(v.cur.b)}</div>` + (v.cur.games.length ? v.cur.games.map((g, i) => `<div class="newsline">${i + 1}차전 ${esc(g)}</div>`).join('') : '<div class="muted">아직 경기가 없습니다.</div>') : '';
     $('postBtns').hidden = v.done;
     $('postPlay').hidden = !v.next; $('postPlay').textContent = v.next ? `⚾ 내 경기 지휘 (vs ${v.next.opponent} · ${v.next.score})` : '⚾ 내 경기 지휘하기';
     $('postHist').innerHTML = v.history.length ? '<div class="muted">지난 시리즈</div>' + v.history.map(h => `<div class="newsline"><b>${esc(h.label)}</b> ${esc(h.a)} ${h.wa}-${h.wb} ${esc(h.b)} → <b>${esc(h.winner)}</b></div>`).join('') : '';
-    $('postPrize').innerHTML = '💰 차등 상금 (우리 팀 기준): ' + v.prizes.map(p => `${p.label} ${p.text}${p.team ? ' (' + esc(p.team) + ')' : ''}`).join(' · ');
+    $('postPrize').innerHTML = '💰 차등 상금 (우리 팀 기준): ' + v.prizes.map(p => `${p.label} ${p.text}${p.team ? ' (' + esc(p.team) + ')' : ''}`).join(' · ') + ` · 🏅 MVP(우승팀 최고 활약 선수가 우리 팀이면) ${v.mvpPrize}` + (v.mvp ? `<br>🏅 ${esc(v.finalName)} MVP: <b>${esc(v.mvp.name)}</b> (${esc(v.mvp.team)})` : '');
   }
   const postDo = mode => { touched = true; try { api('POST', '/api/post/quick', { mode }); save(); refreshHeader(); } catch (e) { toast(e.message); } refreshAll(); };
   $('postOne').onclick = () => postDo('game');
