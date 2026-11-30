@@ -6,7 +6,7 @@ const rtEl = id => document.getElementById(id);
 const RT = { view: () => 'retro', state: () => null, teamColor: () => '#456', rr: () => {}, H: 160, W: 0, off: null, og: null, anim: null, lastPT: null, gid: null, raf: 0, cheer: 0, lastFrame: 0, wallW: 0, wallY: null, stars: [] };
 
 // ── 투영: 필드 좌표(홈 (0,0), 1루 (1,1), 2루 (0,2), 중견수 벽 ≈ 4.2) → 화면 도트 좌표 ──
-const RT_HOME_Y = 138, SM = 1.0, bxw = 14, bxo = 7 * SM;
+const RT_Q = 2, RT_HOME_Y = 138, SM = 1.0, bxw = 14, bxo = 7 * SM;
 function rtP(x, y, cx) { const sc = 1 / (1 + 0.18 * y); return { X: cx + x * 52 * sc, Y: RT_HOME_Y - 36 * y * sc, sc }; }
 const rtWallDepth = x => { const a = Math.abs(x); return a < 3.18 ? 4.2 - 0.1 * x * x : Math.max(0.2, 3.18 - (a - 3.18) * 1.1); };
 const RT_SPOTS = { P: [0, 0.95], C: [0, -0.55], '1B': [1.25, 1.05], '2B': [0.72, 1.75], SS: [-0.72, 1.75], '3B': [-1.25, 1.05], LF: [-2.2, 3.0], CF: [0, 3.3], RF: [2.2, 3.0] };
@@ -17,10 +17,10 @@ const rtEase = t => t * t * (3 - 2 * t);
 
 function rtPx(g, x, y, w, h, c) {
   g.fillStyle = c;
-  g.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+  g.fillRect(Math.round(x * 2) / 2, Math.round(y * 2) / 2, Math.max(0.5, Math.round(w * 2) / 2), Math.max(0.5, Math.round(h * 2) / 2));      // 반 칸 단위로 맞춤(고해상도)
 }
 function rtLine(g, x0, y0, x1, y1, th, c) {
-  const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+  const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 2));
   for (let i = 0; i <= n; i++) rtPx(g, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, th, th, c);
 }
 const SKINS = ['#e8b98f', '#d9a37a', '#b9805a', '#f0c8a0'];
@@ -30,36 +30,60 @@ const rtSkin = name => SKINS[rtHash(String(name || '').length * 7 + (String(name
 // x,y = 발 위치, k = 크기 배율. o: shirt, pants, skin, cap, helmet, crouch(0~1), run(위상 또는 undefined), lean, legLift(-1/1),
 // arms: [{s:[sx,sy], h:[hx,hy]}] (도트 단위, y는 위가 음수), bat:{from:[x,y], to:[x,y]}, glove:[x,y], mask
 function rtPerson(g, x, y, k, o) {
-  const R = (dx, dy, w, h, c) => rtPx(g, x + dx * k, y + dy * k, w * k, h * k, c);
-  const cr = (o.crouch || 0) * 3, lean = o.lean || 0;
-  rtPx(g, x - 4 * k, y - 0.5, 8 * k, Math.max(1, k * 0.8), 'rgba(0,0,0,.28)');             // 그림자
-  const legH = 6 - cr;
-  const legs = (dx, off, lift) => R(dx + off, -legH + (lift || 0), 2, legH - (lift || 0), o.pants || '#e8ecf5');
+  const X = dx => x + dx * k, Y = dy => y + dy * k, ci = (cx0, cy0, r, c) => { g.fillStyle = c; g.beginPath(); g.arc(X(cx0), Y(cy0), r * k, 0, 7); g.fill(); };
+  const rect = (dx, dy, w, h, c, r = 0.6) => { g.fillStyle = c; RT.rr(g, X(dx), Y(dy), w * k, h * k, r * k); g.fill(); };
+  const cr = (o.crouch || 0) * 3, lean = o.lean || 0, sk = o.skin || SKINS[1], shirt = o.shirt || '#e8ecf5', pants = o.pants || '#e8ecf5';
+  const sh = g.createRadialGradient(x, y, 0.5, x, y, 5.5 * k); sh.addColorStop(0, 'rgba(0,0,0,.38)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+  g.save(); g.translate(0, y * 0.0); g.fillStyle = sh; g.beginPath(); g.ellipse(x, y + 0.3, 5.5 * k, 1.8 * k, 0, 0, 7); g.fill(); g.restore();   // 부드러운 그림자
+  const legH = 6.5 - cr, sock = o.cap || '#c33';
+  const leg = (dx, off, lift) => {
+    const top = -legH + (lift || 0);
+    rect(dx + off, top, 2.2, legH - (lift || 0) - 0.5, pants, 0.8);
+    rect(dx + off, -2.4 - (lift || 0), 2.2, 1.6, sock, 0.3);                           // 스타킹(팀 색)
+    rect(dx + off - 0.5, -0.9 - (lift || 0), 3.2, 1.2, '#1c1f2b', 0.6);                  // 신발
+  };
   if (o.run !== undefined) {
-    const s = Math.sin(o.run), s2 = Math.sin(o.run + Math.PI);
-    legs(-3, s * 2.4, Math.max(0, -s) * 2); legs(1, s2 * 2.4, Math.max(0, -s2) * 2);
-    R(-3 + s * 2.4, -1, 3, 1, '#20232e'); R(1 + s2 * 2.4, -1, 3, 1, '#20232e');
+    const sn = Math.sin(o.run), s2 = Math.sin(o.run + Math.PI);
+    leg(-3, sn * 2.6, Math.max(0, -sn) * 2.2); leg(0.8, s2 * 2.6, Math.max(0, -s2) * 2.2);
   } else {
     const ll = o.legLift ? (o.legLift < 0 ? 2.5 : 0) : 0, rl = o.legLift ? (o.legLift > 0 ? 2.5 : 0) : 0;
-    legs(-3, 0, ll); legs(1, 0, rl);
-    R(-3.5, -1 - ll, 3, 1, '#20232e'); R(0.5, -1 - rl, 3, 1, '#20232e');
+    leg(-3, 0, ll); leg(0.8, 0, rl);
   }
-  const ty = -legH - 7 + 0, tx = lean;
-  R(tx - 3, ty, 6, 7, o.shirt || '#e8ecf5');                                           // 몸통
-  R(tx - 3, ty + 5.5, 6, 1.5, '#2b2f3d');                                              // 벨트
-  const hy = ty - 5, sk = o.skin || SKINS[1];
-  R(tx - 2, hy, 4, 4, sk);                                                             // 얼굴
-  if (o.mask) { R(tx - 2.5, hy, 5, 4, '#cfd5e2'); R(tx - 1.5, hy + 1, 3, 1, '#2b2f3d'); }
-  if (o.helmet) { R(tx - 2.5, hy - 1, 5, 2.5, o.cap); R(tx - 3, hy + 1, 1, 2, o.cap); R(tx - 2.2, hy, 4.4, 0.8, 'rgba(255,255,255,.35)'); }
-  else if (o.cap) { R(tx - 2.5, hy - 1, 5, 2, o.cap); R(tx - 3.5 + (o.face || 0), hy + 0.5, 3, 1, o.cap); }
-  R(tx - 1.2, hy + 1.2, 0.8, 0.8, '#1a1a1a'); R(tx + 0.5, hy + 1.2, 0.8, 0.8, '#1a1a1a');           // 눈
+  const ty = -legH - 7.2, tx = lean;
+  rect(tx - 3.2, ty, 6.4, 7.6, shirt, 1.6);                                            // 몸통
+  g.fillStyle = 'rgba(0,0,0,.16)'; RT.rr(g, X(tx + 1.2), Y(ty + 0.4), 2 * k, 6.8 * k, 0.8 * k); g.fill();     // 음영
+  rect(tx - 0.5, ty + 0.4, 1, 5.4, 'rgba(255,255,255,.22)', 0.3);                      // 단추선
+  rect(tx - 3.2, ty + 6, 6.4, 1.3, '#262a38', 0.4);                                    // 벨트
+  const hy = ty - 2.5;
+  rect(tx - 1, hy + 1.5, 2, 2.2, sk, 0.6);                                             // 목
+  ci(tx, hy, 2.5, sk);                                                                  // 얼굴
+  g.fillStyle = 'rgba(0,0,0,.1)'; g.beginPath(); g.arc(X(tx), Y(hy), 2.5 * k, -0.4, 1.6); g.lineTo(X(tx), Y(hy)); g.fill();
+  ci(tx - 2.4, hy + 0.2, 0.7, sk); ci(tx + 2.4, hy + 0.2, 0.7, sk);                      // 귀
+  if (o.mask) { rect(tx - 2.9, hy - 1.5, 5.8, 4.4, '#cfd5e2', 1.4); rect(tx - 2, hy, 4, 0.7, '#2b2f3d', 0.2); rect(tx - 2, hy + 1.3, 4, 0.7, '#2b2f3d', 0.2); }
+  else { ci(tx - 1, hy + 0.2, 0.38, '#14161e'); ci(tx + 1, hy + 0.2, 0.38, '#14161e'); rect(tx - 0.8, hy + 1.3, 1.6, 0.4, 'rgba(120,50,40,.7)', 0.2); }   // 눈·입
+  if (o.helmet) {
+    g.fillStyle = o.cap; g.beginPath(); g.arc(X(tx), Y(hy - 0.4), 2.9 * k, Math.PI, 0); g.lineTo(X(tx + 2.9), Y(hy + 0.6)); g.lineTo(X(tx - 2.9), Y(hy + 0.6)); g.fill();
+    rect(tx - 3.1, hy, 1.6, 2.4, o.cap, 0.7);                                          // 귀덮개
+    g.fillStyle = 'rgba(255,255,255,.45)'; g.beginPath(); g.ellipse(X(tx - 0.9), Y(hy - 1.9), 1.1 * k, 0.5 * k, -0.4, 0, 7); g.fill();     // 헬멧 광택
+  } else if (o.cap) {
+    g.fillStyle = o.cap; g.beginPath(); g.arc(X(tx), Y(hy - 0.4), 2.8 * k, Math.PI, 0); g.fill();
+    rect(tx - 3.4 + (o.face || 0), hy - 0.6, 6.8, 1, o.cap, 0.5);                       // 챙
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(X(tx - 3.4), Y(hy + 0.2), 6.8 * k, 0.4 * k);
+  }
+  g.lineCap = 'round';
   (o.arms || []).forEach(a => {
-    const sx = x + (a.s[0] + tx) * k, sy = y + (a.s[1] + cr) * k;
-    rtLine(g, sx, sy, x + a.h[0] * k, y + (a.h[1] + cr) * k, Math.max(1, Math.round(k * 1.3)), a.c || o.shirt || '#e8ecf5');
-    R(a.h[0] - 0.8, a.h[1] + cr - 0.8, 1.8, 1.8, sk);
+    const sx = X(a.s[0] + tx), sy = Y(a.s[1] + cr), hx = X(a.h[0]), hy2 = Y(a.h[1] + cr), mx = sx + (hx - sx) * 0.55, my = sy + (hy2 - sy) * 0.55;
+    g.lineWidth = 2.1 * k; g.strokeStyle = a.c || shirt; g.beginPath(); g.moveTo(sx, sy); g.lineTo(mx, my); g.stroke();          // 소매
+    g.lineWidth = 1.6 * k; g.strokeStyle = sk; g.beginPath(); g.moveTo(mx, my); g.lineTo(hx, hy2); g.stroke();                       // 팔뚝
+    g.fillStyle = sk; g.beginPath(); g.arc(hx, hy2, 1 * k, 0, 7); g.fill();
   });
-  if (o.glove) R(o.glove[0] - 2, o.glove[1] + cr - 2, 4, 4, '#7a4a22');
-  if (o.bat) rtLine(g, x + o.bat.from[0] * k, y + (o.bat.from[1] + cr) * k, x + o.bat.to[0] * k, y + (o.bat.to[1] + cr) * k, Math.max(1, Math.round(k * 1.4)), '#d9b27a');
+  if (o.glove) { rect(o.glove[0] - 2.4, o.glove[1] + cr - 2.4, 4.8, 4.6, '#6b3f1d', 1.6); rect(o.glove[0] - 1.6, o.glove[1] + cr - 1.6, 3.2, 3, '#8a5a2b', 1.2); }
+  if (o.bat) {
+    const fx = X(o.bat.from[0]), fy = Y(o.bat.from[1] + cr), tx2 = X(o.bat.to[0]), ty2 = Y(o.bat.to[1] + cr);
+    g.strokeStyle = '#8f6a3a'; g.lineWidth = 1.2 * k; g.beginPath(); g.moveTo(fx, fy); g.lineTo(fx + (tx2 - fx) * 0.45, fy + (ty2 - fy) * 0.45); g.stroke();
+    g.strokeStyle = '#e0bd86'; g.lineWidth = 2 * k; g.beginPath(); g.moveTo(fx + (tx2 - fx) * 0.4, fy + (ty2 - fy) * 0.4); g.lineTo(tx2, ty2); g.stroke();
+  }
+  g.lineCap = 'butt';
 }
 
 // ── 효과음 (WebAudio 합성) ──
@@ -204,8 +228,8 @@ function retroExtraMs(interval) {
 function rtEnsure(w, h) {
   RT.W = Math.max(200, Math.round(RT.H * w / h));
   if (!RT.off) { RT.off = document.createElement('canvas'); RT.og = RT.off.getContext('2d'); }
-  if (RT.off.width !== RT.W || RT.off.height !== RT.H) {
-    RT.off.width = RT.W; RT.off.height = RT.H;
+  if (RT.off.width !== RT.W * RT_Q || RT.off.height !== RT.H * RT_Q) {
+    RT.off.width = RT.W * RT_Q; RT.off.height = RT.H * RT_Q;
     RT.wallY = null;
   }
   if (!RT.wallY) {
@@ -223,12 +247,15 @@ function rtField(g, cx, now) {
   const W = RT.W, H = RT.H, wy = RT.wallY;
   // 잔디 (파울 구역은 어둡게, 페어 구역은 줄무늬)
   g.fillStyle = '#2a5f2e'; g.fillRect(0, 0, W, H);
-  for (let Y = 40; Y < H; Y++) {
+  for (let Y = 40; Y < H; Y += 0.5) {
     const y = (RT_HOME_Y - Y) / (36 - 0.18 * (RT_HOME_Y - Y)); if (y < 0) { continue; }
     const hw = y * 52 / (1 + 0.18 * y);
-    g.fillStyle = Math.floor(y * 2.2) % 2 ? '#3a8a3d' : '#357f38';
-    g.fillRect(Math.round(cx - hw), Y, Math.round(hw * 2), 1);
+    g.fillStyle = Math.floor(y * 2.2) % 2 ? '#3f9443' : '#388a3c';
+    g.fillRect(cx - hw, Y, hw * 2, 0.6);
   }
+  const sheen = g.createRadialGradient(cx, RT_HOME_Y - 70, 10, cx, RT_HOME_Y - 70, 120);      // 잔디 햇무리(조명)
+  sheen.addColorStop(0, 'rgba(255,255,200,.16)'); sheen.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = sheen; g.fillRect(0, 40, W, H);
   // 흙 (내야)
   const poly = (pts, c) => { g.fillStyle = c; g.beginPath(); pts.forEach(([x, y], i) => { const p = rtP(x, y, cx); i ? g.lineTo(p.X, p.Y) : g.moveTo(p.X, p.Y); }); g.closePath(); g.fill(); };
   poly([[0, -0.55], [1.55, 1.0], [0, 2.55], [-1.55, 1.0]], '#b88a56');
@@ -250,14 +277,14 @@ function rtField(g, cx, now) {
     g.fillStyle = '#161d33'; g.fillRect(X, 0, 1, top);
   }
   const cheer = RT.cheer, tick = Math.floor(now / 150);
-  for (let X = 0; X < W; X += 3) {
-    const top = wy[X] - 7;
-    for (let Y = 4; Y < top - 2; Y += 3) {
+  for (let X = 0; X < W; X += 2) {
+    const top = wy[Math.min(W - 1, Math.floor(X))] - 7;
+    for (let Y = 3; Y < top - 2; Y += 2.2) {
       const hv = rtHash(X, Y), pal = ['#e5484d', '#2f7de1', '#f2b134', '#e8ecf5', '#7ae582', '#b07ae5', '#ff8a5c', '#4ab3a8'];
-      const bob = cheer > 0.12 && (hv % 3 !== 0) && ((X / 3 + tick) % 2 === 0) ? -1 : 0;
+      const bob = cheer > 0.12 && (hv % 3 !== 0) && ((X / 2 + tick) % 2 === 0) ? -0.8 : 0;
       const dim = 1 - (top - Y) / Math.max(40, top) * 0.35;
-      g.globalAlpha = 0.5 + 0.35 * dim; g.fillStyle = pal[hv % pal.length]; g.fillRect(X, Y + bob, 2, 2);
-      g.globalAlpha = 1; g.fillStyle = SKINS[hv % 4]; g.fillRect(X, Y + bob - 1, 2, 1);
+      g.globalAlpha = 0.5 + 0.35 * dim; g.fillStyle = pal[hv % pal.length]; g.fillRect(X, Y + bob + 0.6, 1.6, 1.4);
+      g.globalAlpha = 1; g.fillStyle = SKINS[hv % 4]; g.fillRect(X + 0.3, Y + bob - 0.4, 1, 1);
       if (cheer > 0.5 && hv % 41 === 0 && (tick + hv) % 4 === 0) { g.fillStyle = '#fff'; g.fillRect(X - 1, Y - 1, 3, 3); }   // 카메라 플래시
     }
   }
@@ -273,9 +300,10 @@ function rtField(g, cx, now) {
 }
 
 function rtBallSprite(g, X, Y, sz) {
-  rtPx(g, X - sz / 2 - 1, Y - sz / 2 - 1, sz + 2, sz + 2, 'rgba(20,24,40,.85)');     // 어두운 테두리(관중석 위에서도 보이게)
-  rtPx(g, X - sz / 2, Y - sz / 2, sz, sz, '#fff');
-  if (sz >= 4) rtPx(g, X - sz / 2 + 1, Y - sz / 2 + 1, 1, 1, '#d33');
+  const r = Math.max(1, sz / 2);
+  g.fillStyle = 'rgba(20,24,40,.8)'; g.beginPath(); g.arc(X, Y, r + 0.8, 0, 7); g.fill();     // 어두운 테두리(관중석 위에서도 보이게)
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(X, Y, r, 0, 7); g.fill();
+  if (r >= 1.6) { g.strokeStyle = '#d33'; g.lineWidth = 0.4; g.beginPath(); g.arc(X - r * 0.9, Y, r * 0.8, -0.8, 0.8); g.stroke(); g.beginPath(); g.arc(X + r * 0.9, Y, r * 0.8, Math.PI - 0.8, Math.PI + 0.8); g.stroke(); }
 }
 const rtPathPt = (cx, i, f) => {                      // 베이스 경로 위의 점: i = 0(홈)→1→2→3→4(홈)
   const a = RT_BASES[i % 4], b = RT_BASES[(i + 1) % 4];
@@ -284,7 +312,7 @@ const rtPathPt = (cx, i, f) => {                      // 베이스 경로 위의
 
 function rtFrame(cv, s, now) {
   const og = RT.og, W = RT.W, H = RT.H, cx = W / 2;
-  og.imageSmoothingEnabled = false;
+  og.setTransform(RT_Q, 0, 0, RT_Q, 0, 0); og.imageSmoothingEnabled = true;
   const A = RT.anim, t = A ? now - A.t0 : 0;
   if (A && t > A.dur) RT.anim = null;
   const An = RT.anim;
@@ -464,6 +492,8 @@ function rtFrame(cv, s, now) {
       og.globalAlpha = 1;
     }
   }
+  const vg = og.createRadialGradient(cx, H * 0.62, H * 0.35, cx, H * 0.62, W * 0.62); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,10,.42)');
+  og.fillStyle = vg; og.fillRect(0, 0, W, H);                                          // 가장자리 어둡게(렌즈 비네팅)
   return { bh, ph, batterName, ev, An, tags, bs, offCol, t };
 }
 
@@ -476,9 +506,9 @@ function rtRunnerDraw(g, cx, dist, col, name, t) {
 // 캔버스에 그리기: 도트 장면 확대 + 글자 덧그림
 // 좌하단 타자 클로즈업 창 (원작의 작은 화면)
 function rtInset(g, info, s, now, w, h, dpr) {
-  if (!RT.in) { RT.in = document.createElement('canvas'); RT.in.width = 96; RT.in.height = 72; RT.ig = RT.in.getContext('2d'); }
+  if (!RT.in) { RT.in = document.createElement('canvas'); RT.in.width = 192; RT.in.height = 144; RT.ig = RT.in.getContext('2d'); }
   const ig = RT.ig, An = info.An, t = info.t, bs = info.bs;
-  ig.imageSmoothingEnabled = false;
+  ig.setTransform(2, 0, 0, 2, 0, 0); ig.imageSmoothingEnabled = true;
   ig.fillStyle = '#1b2742'; ig.fillRect(0, 0, 96, 40);
   for (let X = 0; X < 96; X += 3) for (let Y = 2; Y < 28; Y += 3) { const hv = rtHash(X, Y), pal = ['#e5484d', '#2f7de1', '#f2b134', '#e8ecf5', '#7ae582', '#b07ae5']; ig.globalAlpha = 0.45; ig.fillStyle = pal[hv % 6]; ig.fillRect(X, Y, 2, 2); }
   ig.globalAlpha = 1; ig.fillStyle = '#1e5a32'; ig.fillRect(0, 28, 96, 6);
@@ -498,8 +528,8 @@ function rtInset(g, info, s, now, w, h, dpr) {
     else if (t >= An.tc && An.res) { const q = rtClamp((t - An.tc) / (500 * An.ts), 0, 1); rtBallSprite(ig, 48 + (-bs) * 8 + (-bs) * 60 * q * -1 * -1, 46 - 40 * q * (An.res === 'GO' || An.res === 'DP' ? 0.1 : 1), 4); }
   }
   const iw = Math.round(Math.min(w * 0.23, 190)), ih = Math.round(iw * 0.75), x0 = 10, y0 = h - ih - 10;
-  g.setTransform(1, 0, 0, 1, 0, 0); g.imageSmoothingEnabled = false;
-  g.drawImage(RT.in, 0, 0, 96, 72, Math.round(x0 * dpr), Math.round(y0 * dpr), Math.round(iw * dpr), Math.round(ih * dpr));
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.imageSmoothingEnabled = true; g.drawImage(RT.in, 0, 0, 192, 144, Math.round(x0 * dpr), Math.round(y0 * dpr), Math.round(iw * dpr), Math.round(ih * dpr));
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(x0, y0, iw, ih);
   g.fillStyle = 'rgba(10,18,36,.8)'; g.fillRect(x0, y0, iw, 16); g.fillStyle = '#fff'; g.font = 'bold 11px sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
@@ -512,8 +542,8 @@ function retroPaint(cv, s, now) {
   const info = rtFrame(cv, s, now);
   const g = cv.getContext('2d');
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.imageSmoothingEnabled = false;
-  g.drawImage(RT.off, 0, 0, RT.W, RT.H, 0, 0, cv.width, cv.height);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(RT.off, 0, 0, RT.W * RT_Q, RT.H * RT_Q, 0, 0, cv.width, cv.height);
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const A = RT.anim;
   if (A) rtApplyCheer(A, now - A.t0);
