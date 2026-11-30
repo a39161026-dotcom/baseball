@@ -519,7 +519,7 @@ test('라인업: 능력치 순이 아니라 포지션을 맞춰 구성 (외야 4
   assert.strictEqual(lu2.length, 9);
 });
 
-test('드래프트 10라운드 + 연도별 선수("09 양현종")', () => {
+test('드래프트 10라운드: 순위 역순, 후보는 모두 20세 신인(실제 선수의 통산 최고치가 잠재력)', () => {
   const svc = createService(64);
   svc.dispatch('POST', '/api/season/new', { league: 'KBO', length: 18 });
   svc.dispatch('POST', '/api/season/quick', { days: 9 });
@@ -529,27 +529,28 @@ test('드래프트 10라운드 + 연도별 선수("09 양현종")', () => {
   assert.strictEqual(d.rounds, 10);
   assert.strictEqual(d.total, 100, '10개 구단 × 10라운드');
   assert.ok(d.pool.length >= 1000, '풀이 지명 수보다 훨씬 큼');
-  const ver = d.pool.filter(p => /^\d\d /.test(p.name));
-  assert.ok(ver.length > 500, '연도별 선수 다수: ' + ver.length);
-  assert.ok(d.pool.some(p => !/^\d\d /.test(p.name)), '기본 선수도 포함');
-  const v = ver.find(p => p.age <= 24 && p.league === 'KBO') || ver[0];
+  assert.ok(d.pool.every(p => p.age === 20), '후보는 전부 20세');
+  assert.ok(d.pool.every(p => p.ovr <= p.potential) && d.pool.some(p => p.potential - p.ovr >= 10), '신인 능력치 < 잠재력(통산 최고치)');
+  assert.ok(d.pool.every(p => !/^\d\d /.test(p.name) && !/\(\d+\)$/.test(p.name)), '연도 표기 없는 실제 선수 이름');
+  assert.ok(['KBO', 'NPB', 'MLB'].every(lg => d.pool.some(p => p.league === lg)), '3개 리그 선수 모두');
+  const v = d.pool.find(p => p.league === 'KBO');
   const r = svc.dispatch('POST', '/api/draft/pick', { id: v.id });
   assert.strictEqual(r.status, 200);
   const mine = svc.state.teams[0].roster.find(p => p.id === v.id);
-  assert.ok(mine && mine.name === v.name && mine.age === v.age, '그 해 나이로 영입');
-  // 나머지는 자동
+  assert.ok(mine && mine.age === 20 && mine.ovr === v.ovr && mine.potential === v.potential && mine.farm, '20세 신인으로 2군 입단');
   const a = svc.dispatch('POST', '/api/draft/auto', {});
   assert.strictEqual(a.status, 200);
   d = a.payload.draft;
   assert.ok(d.done, '10라운드 모두 끝남');
   assert.strictEqual(svc.state.teams[0].roster.length, 20 + 10, '우리 팀 10명 지명');
-  // 저장/불러오기: 연도별 선수의 세부 능력치·동일인 키 유지
   const svc2 = createService(1);
   assert.ok(svc2.importState(JSON.parse(JSON.stringify(svc.exportState()))));
   const back = svc2.state.teams[0].roster.find(p => p.id === v.id);
-  assert.ok(back && back.person.includes('@') && back.age === v.age);
-  // 한 팀에 같은 사람의 두 연도 버전도 가능 (사람 키가 다름)
+  assert.ok(back && back.age === 20 && back.potential === v.potential);
   const keys = new Set(); svc.state.teams.forEach(t => t.roster.forEach(p => { assert.ok(!keys.has(p.person || p.id)); keys.add(p.person || p.id); }));
+  // 다음 시즌: 나이를 먹고 잠재력까지 성장
+  svc.dispatch('POST', '/api/season/new', { keep: true, length: 18, difficulty: 'normal' });
+  assert.strictEqual(svc.state.teams[0].roster.find(p => p.id === v.id).age, 21);
 });
 
 test('올스타: 능력치가 아니라 이번 시즌 기록 순으로 뽑힘 (능력치 높은 부진 선수보다 기록 좋은 선수)', () => {
@@ -933,7 +934,7 @@ test('선수 겹침 없음: 한 사람은 리그 전체에서 한 곳에만 (연
   svc.dispatch('POST', '/api/season/new', { league: 'KBO', length: 18 });
   svc.dispatch('POST', '/api/season/quick', { days: 9 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 9 });
   const pool = svc.dispatch('GET', '/api/draft').payload.pool;
-  const pick = pool.find(p => /^\d\d /.test(p.name));
+  const pick = pool.find(p => p.league === 'KBO');
   const person = String(pick.id).split('@')[0];
   svc.dispatch('POST', '/api/draft/pick', { id: pick.id });
   assert.ok(svc.dispatch('GET', '/api/draft').payload.pool.every(p => String(p.id).split('@')[0] !== person), '지명한 사람의 다른 버전도 풀에서 제거');

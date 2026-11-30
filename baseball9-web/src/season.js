@@ -1506,7 +1506,7 @@ function createService(seed) {
   // 풀: ① 연도별 선수 — 같은 선수의 시즌마다 따로 한 명씩 ('09 양현종', '17 양현종': 그 해 나이·능력치)
   //     ② 기본 선수(마지막 시즌 기준) 중 어느 구단에도 속하지 않은 선수. 모두 KBO·NPB·MLB 역대 실존 선수를 무작위로 뽑음
   const DRAFT_ROUNDS = 10;
-  const DRAFT_SIZE = { KBO: [80, 320], NPB: [100, 400], MLB: [140, 560] };       // 리그별 [기본 선수, 연도별 선수] 수
+  const DRAFT_SIZE = { KBO: 320, NPB: 380, MLB: 560 };       // 리그별 드래프트 후보(20세 신인) 수
   const DRAFT_BANDS = [[85, 99, 0.12], [70, 84, 0.33], [55, 69, 0.55]];            // [최소 OVR, 최대 OVR, 비율]
   const yy = y => String(y % 100).padStart(2, '0');
   function seasonVersion(base, year, ovr, teamName) {
@@ -1524,32 +1524,16 @@ function createService(seed) {
       let k = 0; const quota = Math.round(n * share);
       for (const x of list) { if (k >= quota) break; const o = ovrOf(x); if (o >= lo && o <= hi && push(x)) k++; }
     });
-    // ① 연도별 선수 (1982~)
-    const vers = { KBO: [], NPB: [], MLB: [] };
-    for (const id in SEASONS) {
-      const base = DB_BY_ID.get(id);
-      if (!base) continue;
-      for (const [y, t, o] of SEASONS[id]) if (y < base.last || !(base.last >= LEAGUES[base.league].last - 1)) vers[base.league].push([id, y, t, o]);   // 현역의 마지막 해는 기본 선수와 같으므로 제외
-    }
+    // 모든 드래프트 후보는 '20세 신인'으로 처음 입단하는 것으로 봄: 실제 선수(전 시대·3개 리그)의 통산 최고 능력치가 잠재력, 지금 능력치는 그보다 낮은 신인 수준
+    const gone = new Set((S.retired || []).map(r => r.id));
     ['KBO', 'NPB', 'MLB'].forEach(lg => {
-      const perPerson = new Map();
-      bands(shuffle(vers[lg]), DRAFT_SIZE[lg][1], x => x[3], ([id, y, t, o]) => {
-        const base = DB_BY_ID.get(id), key = bpk(base);
-        if ((perPerson.get(key) || 0) >= 2 || owned.has(bpk(base)) || ownedIds.has(`${id}@${y}`)) return false;      // 이미 어느 팀에 있는 사람이거나, 한 사람의 연도 버전이 풀에 3개 이상이면 제외
-        perPerson.set(key, (perPerson.get(key) || 0) + 1);
-        const v = seasonVersion(base, y, o, SEASON_TEAMS[t]);
-        rows.push([v.id, v.name, v.pos, lg, v.age, v.ovr, v.potential, `${y}년 ${SEASON_TEAMS[t]}`, id, y, SEASON_TEAMS[t], base.en || '']);
-        return true;
-      });
-    });
-    // ② 기본 선수 (어느 구단에도 없는 선수)
-    const baseShuffled = shuffle(DB);
-    ['KBO', 'NPB', 'MLB'].forEach(lg => {
-      bands(baseShuffled.filter(p => p.league === lg && !owned.has(bpk(p))), DRAFT_SIZE[lg][0], p => p.ovr, p => {
+      const pool = shuffle(DB.filter(p => p.league === lg && !owned.has(bpk(p)) && !gone.has(p.id) && !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name)));
+      bands(pool, DRAFT_SIZE[lg], p => p.ovr, p => {
         if (seenBase.has(bpk(p))) return false;              // 리그를 오간 같은 사람은 한 번만
         seenBase.add(bpk(p));
-        const active = p.last >= LEAGUES[lg].last - 1 && p.birthYear;
-        rows.push([p.id, p.name, p.pos, lg, active ? S.year - p.birthYear : p.age, p.ovr, p.potential, `${p.first}~${p.last} ${p.team || ''}`.trim(), p.id, 0, '', p.en || '']);
+        let h = 0; for (const c of String(p.id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+        const peak = Math.max(p.ovr, p.potential || 0), now = clamp(Math.round(40 + (peak - 40) * 0.55 + (h % 7) - 3), 38, peak);
+        rows.push([p.id, p.name.replace(/\(\d+\)$/, ''), p.pos, lg, 20, now, peak, `${p.first}~${p.last} ${p.most || p.team || ''}`.trim(), p.id, 0, 'R', p.en || '']);
         return true;
       });
     });
@@ -1577,11 +1561,18 @@ function createService(seed) {
     S.draft = { order, rounds, pick: 0, pool: draftCandidates(), picks: [] };
     runAiPicks();
   }
+  function rookieOf(base, row) {                   // 20세 신인으로 입단: 능력치는 신인 수준, 잠재력은 통산 최고치
+    const p = clonePlayer(base), peak = row[6], now = row[5];
+    p.ovr = now; p.potential = peak; p.birthYear = S.year - 20; p.age = 20; p.rookie = true;
+    p.first = LEAGUES[p.league].last; p.last = LEAGUES[p.league].last; p.era = S.year;
+    if (p.sub) p.sub = p.sub.map(v => clamp(Math.round(v - (peak - now)), 25, 99));
+    return p;
+  }
   function takeProspect(teamId, poolIdx) {
     const D = S.draft, row = D.pool.splice(poolIdx, 1)[0], t = team(teamId);
     const pkey = bpk(DB_BY_ID.get(row[8] || row[0]));
     D.pool = D.pool.filter(r => bpk(DB_BY_ID.get(r[8] || r[0])) !== pkey);        // 지명된 사람의 다른 버전(연도별·기본 선수)은 풀에서 모두 빠짐
-    const p = row[9] ? seasonVersion(DB_BY_ID.get(row[8]), row[9], row[5], row[10]) : DB_BY_ID.get(row[0]);
+    const p = row[9] ? seasonVersion(DB_BY_ID.get(row[8]), row[9], row[5], row[10]) : row[10] === 'R' ? rookieOf(DB_BY_ID.get(row[0]), row) : DB_BY_ID.get(row[0]);
     p.setFatigue(0); initAge(p); p.farm = true;                    // 드래프트 신인은 2군에서 시작
     p.salary = Math.max(2000, Math.round(salaryFor(p) * 0.6 / 100) * 100); p.contract = 3; p.renewed = true;       // 신인 계약: 연봉은 시장가의 60%, 3년
     t.roster.push(p);
