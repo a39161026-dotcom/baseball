@@ -1041,3 +1041,21 @@ test('슈퍼스타로 연봉을 부풀리면 적자 → 강제 매각, 감당 �
   assert.ok(f.last.net < 0, '연봉 과다는 적자: ' + f.last.net);
   assert.ok(f.ledger.some(l => /강제 매각/.test(l.label)) || f.bankrupt || f.funds >= 0);
 });
+
+test('명예의 전당·영구 결번: 은퇴한 스타는 헌액되고 우리 팀이면 등번호가 겹치지 않게 결번', () => {
+  const svc = createService(9);
+  const S = svc.state, me = S.teams.find(t => t.user);
+  const stars = me.roster.filter(p => !p.isPitcher).slice(0, 3);
+  stars.forEach(p => { p.age = 40; p.ovr = 90; p.potential = 92; p.first = S.year - 14; });
+  S.teams.filter(t => !t.user)[0].roster.slice(0, 1).forEach(p => { p.age = 40; p.potential = 90; p.ovr = 70; });
+  svc.dispatch('POST', '/api/season/quick', { days: 18 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 18 });
+  svc.dispatch('POST', '/api/season/new', { keep: true, length: 18, difficulty: 'normal' });
+  const h = svc.dispatch('GET', '/api/hall').payload;
+  assert.ok(h.hall.length >= 3, '헌액: ' + h.hall.length);
+  assert.ok(h.numbers.length >= 3 && new Set(h.numbers.map(x => x.number)).size === h.numbers.length, '번호 중복 없음');
+  assert.ok(['KBO', 'NPB', 'MLB'].every(lg => h.legends.filter(x => x.league === lg).length >= 5), '리그별 레전드');
+  assert.ok(svc.dispatch('GET', '/api/articles').payload.articles.some(a => a.tag === '명예의 전당'));
+  const st = JSON.parse(JSON.stringify(svc.exportState())), svc2 = createService(1);
+  assert.ok(svc2.importState(st));
+  assert.strictEqual(svc2.dispatch('GET', '/api/hall').payload.hall.length, h.hall.length, '저장 후에도 유지');
+});

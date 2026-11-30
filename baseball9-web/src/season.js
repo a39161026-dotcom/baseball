@@ -144,7 +144,7 @@ function createService(seed) {
       stats: {}, tp: keep && S ? S.tp : 10, recent: [], news: [], done: false, champion: null,
       allStar: { day: length >= 18 ? Math.floor(length / 2) : -1, done: false, result: null },
       intl: S && S.intl || null, voices: carry ? carry.voices : [], trades: carry ? carry.trades : [],
-      draft: null, devReport, offers: [], offerDay: 0, plan: keep && S ? S.plan : null, funds: keep && S ? S.funds : 0, ledger: keep && S ? (S.ledger || []) : [], talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [],
+      draft: null, devReport, offers: [], offerDay: 0, plan: keep && S ? S.plan : null, funds: keep && S ? S.funds : 0, ledger: keep && S ? (S.ledger || []) : [], talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [], hall: keep && S ? (S.hall || []) : [],
     };
     prevLeader = null;
     teams.forEach(t => t.roster.forEach(ensurePay));
@@ -1055,8 +1055,38 @@ function createService(seed) {
     delete S.players[p.id];
     (S.retired = S.retired || []).unshift({ id: p.id, name: p.name, pos: p.pos, age: p.age, ovr: p.ovr, year: S.year, team: t.name, league: p.league, years, user: !!t.user, manual: !!manual });
     if (S.retired.length > 200) S.retired.length = 200;
+    hallCheck(t, p, years);
     if (t.user || p.ovr >= 75) pushArticle({ tag: '은퇴', title: `${p.name}, ${manual ? '현역 은퇴 결정' : '현역 은퇴 선언'}${years ? `… ${years}시즌 마침표` : ''}`, sub: `${t.name} · ${p.age}세 · 마지막 능력치 ${p.ovr}`,
       body: `${t.name}${hasBatchim(t.name) ? '의' : '의'} ${p.name}${hasBatchim(p.name) ? '이' : '가'} ${S.year} 시즌을 끝으로 유니폼을 벗는다. ${p.age}세의 ${p.pos} ${p.name}${hasBatchim(p.name) ? '은' : '는'} ${years ? years + '시즌 동안 ' : ''}그라운드를 누볐다. 팬들은 그의 마지막 시즌에 박수를 보냈다.` });
+  }
+  // ── 명예의 전당 · 영구 결번 ──
+  // 헌액: 은퇴 선수 중 최고 능력치(잠재력=지금까지의 최고치)가 85 이상. 영구 결번: 우리 팀에서 은퇴한 선수 중 최고 85 이상이거나 12시즌 이상 뛴 80 이상
+  const jerseyNo = (p, taken) => { let h = 7; for (const c of String(p.id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; let n = 1 + h % 99; while (taken.has(n)) n = n % 99 + 1; return n; };
+  function hallCheck(t, p, years) {
+    const peak = Math.max(p.potential || 0, p.ovr);
+    const hof = peak >= 85, retire = t.user && (peak >= 85 || ((years || 0) >= 12 && peak >= 80));
+    if (!hof && !retire) return;
+    const H = (S.hall = S.hall || []);
+    if (H.some(x => x.id === p.id)) return;
+    const taken = new Set(H.filter(x => x.number).map(x => x.number));
+    const number = retire ? jerseyNo(p, taken) : 0;
+    H.unshift({ id: p.id, name: p.name, pos: p.pos, league: p.league, team: t.name, year: S.year, age: p.age, years, peak, number, mine: !!t.user, retired: !!retire });
+    if (H.length > 120) H.length = 120;
+    pushArticle({ tag: '명예의 전당', title: `${p.name}, 명예의 전당 헌액${retire ? ` · ${shortTeam(t.name)} 영구 결번 ${number}번` : ''}`, sub: `${p.pos} · 통산 최고 능력치 ${peak}${years ? ` · ${years}시즌` : ''}`,
+      body: `${t.name}${hasBatchim(t.name) ? '의' : '의'} ${p.name}${hasBatchim(p.name) ? '이' : '가'} 명예의 전당에 이름을 올렸다.${retire ? ` ${shortTeam(t.name)}은(는) ${number}번을 영구 결번으로 지정하고 성대한 은퇴식을 열었다.` : ''}` });
+  }
+  let legendCache = null;
+  function hallLegends() {                       // 게임 시작 전의 역대 레전드: 선수 DB 에서 이미 은퇴한(최근 6시즌 이전 마지막) 최고 능력치 선수
+    if (legendCache) return legendCache;
+    const seen = new Set(), out = [];
+    ['KBO', 'NPB', 'MLB'].forEach(lg => {
+      let n = 0;
+      DB.filter(p => p.league === lg && p.last < LEAGUES[p.league].last - 5 && p.ovr >= 80).sort((a, b) => b.ovr - a.ovr).forEach(p => {
+        const k = bpk(p); if (seen.has(k) || n >= 14) return; seen.add(k); n++;
+        out.push({ name: p.name.replace(/\(\d+\)$/, ''), pos: p.pos, league: lg, team: p.most || p.team, first: p.first, last: p.last, peak: p.ovr });
+      });
+    });
+    return (legendCache = out);
   }
   function refillRoster(t) {                 // AI 구단: 은퇴로 모자란 자리를 아무 구단에도 없는 선수로 채움
     const owned = new Set((S.retired || []).map(r => r.id));              // 은퇴한 선수는 다시 뽑지 않음
@@ -1647,7 +1677,7 @@ function createService(seed) {
     const pl = Object.values(S.players).map(p => [p.id, p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era, p.fatigue, p.first || 0, p.last || 0, p.most || '',
       p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookie ? 1 : 0, p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
     const teams = S.teams.map(t => ({ id: t.id, name: t.name, user: t.user, group: t.group, league: t.league, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak, roster: t.roster.map(p => p.id) }));
-    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], funds: S.funds || 0, ledger: S.ledger || [], bankrupt: !!S.bankrupt, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
+    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], hall: S.hall || [], funds: S.funds || 0, ledger: S.ledger || [], bankrupt: !!S.bankrupt, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
       devReport: S.devReport || null, mode: S.mode, year: S.year, length: S.length, difficulty: S.difficulty, day: S.day, tp: S.tp, done: S.done, champion: S.champion,
       recent: S.recent, news: S.news, schedule: S.schedule, stats: S.stats, players: pl, teams };
   }
@@ -1668,7 +1698,7 @@ function createService(seed) {
       if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.bats = b.bats; p.throws = b.throws; p.en = b.en; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
     });
     const teams = o.teams.map(t => ({ group: '', league: o.league || 'KBO', ...t, roster: t.roster.map(id => players[id]).filter(Boolean) }));
-    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], funds: o.funds || 0, ledger: o.ledger || [], bankrupt: !!o.bankrupt, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
+    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], hall: o.hall || [], funds: o.funds || 0, ledger: o.ledger || [], bankrupt: !!o.bankrupt, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
       voices: o.voices || [], trades: o.trades || [], draft: o.draft && o.draft.pool.every(r => DB_BY_ID.has(r[8] || r[0])) ? o.draft : null,   // 옛 가상 신인 드래프트 저장은 버림
       devReport: o.devReport || null, offers: o.offers || [], offerDay: o.offerDay || 0,
       mode: o.mode || 'current', year: o.year, length: o.length, difficulty: o.difficulty, day: o.day, tp: o.tp, done: o.done, champion: o.champion,
@@ -1733,6 +1763,7 @@ function createService(seed) {
     else if (key === 'POST api/contract') res = contractAct(body);
     else if (key === 'GET api/scouts') res = [200, { scouts: scoutInfo(), funds: S.funds, fundsText: money(S.funds), found: foundPlayers().length }];
     else if (key === 'POST api/scouts/hire') res = scoutHire(body);
+    else if (key === 'GET api/hall') res = [200, { hall: S.hall || [], numbers: (S.hall || []).filter(x => x.number && x.mine), legends: hallLegends() }];
     else if (key === 'GET api/retired') res = [200, { retired: (S.retired || []).slice(0, 80), last: S.retiredLast || [] }];
     else if (key === 'GET api/league') res = [200, leagueView()];
     else if (key === 'POST api/game') res = newGame(body);
