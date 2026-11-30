@@ -402,8 +402,9 @@
         <button id="quick7">⏭ 7일 자동 진행</button>
       </div></div>
       <div class="savebar" id="saveStatus"></div>
-      <div class="group" style="margin-top:6px"><button class="sm" id="saveExport">💾 저장 파일 내보내기</button><button class="sm" id="saveImportBtn">📂 저장 파일 불러오기</button><input type="file" id="saveImport" accept=".json,application/json" hidden></div>
-      <p class="muted" style="font-size:12px;margin:6px 0 0">컴퓨터와 휴대폰은 저장 공간이 따로입니다. 한쪽에서 '내보내기'로 파일을 받아 다른 쪽에서 '불러오기' 하면 이어서 할 수 있습니다. (웹 링크 버전으로 양쪽에서 접속하면 계정에 자동 저장되어 함께 이어집니다)</p>
+      <div class="group" style="margin-top:6px"><button class="sm" id="saveExport">💾 저장 파일 내보내기</button><button class="sm" id="saveImportBtn">📂 저장 파일 불러오기</button><input type="file" id="saveImport" accept=".json,application/json" hidden><button class="sm" id="codeExport">📋 저장 코드 만들기</button><button class="sm" id="codeImport">📥 코드로 불러오기</button></div>
+      <textarea id="saveCode" rows="3" placeholder="여기에 저장 코드가 나옵니다. 다른 기기에서는 여기에 붙여넣고 '코드로 불러오기'를 누르세요 (카톡 나에게 보내기 등으로 옮기면 됩니다)" style="width:100%;margin-top:6px;font-size:11px;background:#0f1c33;color:#fff;border:1px solid #2a3a5c;border-radius:8px;padding:6px" hidden></textarea>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">컴퓨터와 휴대폰은 저장 공간이 따로입니다. 한쪽에서 '저장 코드 만들기'(또는 파일 내보내기)로 옮겨 다른 쪽에서 불러오면 이어서 할 수 있습니다. (웹 링크 버전으로 양쪽에서 접속하면 계정에 자동 저장되어 함께 이어집니다)</p>
     </div>
     <div class="panel" id="postPanel" hidden>
       <p class="title" id="postTitle">🏆 포스트시즌</p>
@@ -1443,6 +1444,28 @@
       setTimeout(() => URL.revokeObjectURL(url), 2000);
       toast('저장 파일을 내려받았습니다. 다른 기기에서 "불러오기" 하세요.');
     } catch (e) { toast('내보내기에 실패했습니다.'); }
+  };
+  const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return btoa(s); };
+  const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+  async function packSave() {
+    const raw = new TextEncoder().encode(JSON.stringify(SERVICE.exportState()));
+    if (window.CompressionStream) { const cs = new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')); return 'Z:' + b64(new Uint8Array(await new Response(cs).arrayBuffer())); }
+    return 'J:' + b64(raw);
+  }
+  async function unpackSave(code) {
+    code = String(code).trim(); const kind = code.slice(0, 2), data = unb64(code.slice(2).replace(/\s+/g, ''));
+    if (kind === 'Z:') { const ds = new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')); return JSON.parse(await new Response(ds).text()); }
+    return JSON.parse(new TextDecoder().decode(data));
+  }
+  $('codeExport').onclick = async () => {
+    try { const code = await packSave(), ta = $('saveCode'); ta.hidden = false; ta.value = code; ta.focus(); ta.select();
+      let copied = false; try { await navigator.clipboard.writeText(code); copied = true; } catch (e) { try { copied = document.execCommand('copy'); } catch (e2) { /* 수동 복사 */ } }
+      toast(copied ? '저장 코드를 복사했습니다. 다른 기기에서 붙여넣으세요.' : '아래 코드를 길게 눌러 복사하세요.'); } catch (e) { toast('코드를 만들지 못했습니다.'); }
+  };
+  $('codeImport').onclick = async () => {
+    const ta = $('saveCode');
+    if (ta.hidden || !ta.value.trim()) { ta.hidden = false; ta.value = ''; ta.focus(); toast('칸에 저장 코드를 붙여넣고 다시 눌러 주세요.'); return; }
+    try { if (SERVICE.importState(await unpackSave(ta.value))) { touched = true; gameId = null; state = null; save(); refreshAll(); ta.value = ''; ta.hidden = true; toast('저장 코드를 불러왔습니다.'); go('home'); } else toast('올바른 저장 코드가 아닙니다.'); } catch (e) { toast('코드를 읽지 못했습니다.'); }
   };
   $('saveImportBtn').onclick = () => $('saveImport').click();
   $('saveImport').onchange = ev => {
