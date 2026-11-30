@@ -118,6 +118,7 @@ function createService(seed) {
     let teams;
     let devReport = null, carry = null;
     if (keep && S) {
+      if (S.post && !S.post.done) postRunAll();             // 못 끝낸 포스트시즌은 자동으로 마무리
       autoContracts();                               // 남은 계약 협상은 자동 처리
       if (S.draft) { while (S.draft.pick < S.draft.order.length * S.draft.rounds && S.draft.pool.length && myTeam().roster.length < ROSTER_MAX) draftPick({ auto: true }); }
       devReport = ageAndDevelop();             // 나이 +1, 어린 선수 성장 / 노장 하락
@@ -144,7 +145,7 @@ function createService(seed) {
       stats: {}, tp: keep && S ? S.tp : 10, recent: [], news: [], done: false, champion: null,
       allStar: { day: length >= 18 ? Math.floor(length / 2) : -1, done: false, result: null },
       intl: S && S.intl || null, voices: carry ? carry.voices : [], trades: carry ? carry.trades : [],
-      draft: null, devReport, offers: [], offerDay: 0, plan: keep && S ? S.plan : null, funds: keep && S ? S.funds : 0, ledger: keep && S ? (S.ledger || []) : [], talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [], hall: keep && S ? (S.hall || []) : [],
+      draft: null, post: null, regular: null, devReport, offers: [], offerDay: 0, plan: keep && S ? S.plan : null, funds: keep && S ? S.funds : 0, ledger: keep && S ? (S.ledger || []) : [], talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [], hall: keep && S ? (S.hall || []) : [],
     };
     prevLeader = null;
     teams.forEach(t => t.roster.forEach(ensurePay));
@@ -232,7 +233,7 @@ function createService(seed) {
     const u = userPlan(), P = S.plan;
     return { lineup: (u.lineup || []).map(p => p.id), positions: P.positions || {}, starter: u.starter ? u.starter.id : null, rotation: !!P.rotation, autoSubs: P.autoSubs !== false };
   }
-  function buildGame(homeT, awayT, { lineup, starter, difficulty } = {}) {
+  function buildGame(homeT, awayT, { lineup, starter, starterAway, difficulty } = {}) {
     // 엔진에서는 항상 "mine"=먼저 공격(초), "theirs"=나중 공격(말). 사용자 팀은 언제나 mine.
     const gs = new GameState(homeT.name, awayT.name);
     gs.mine.lineup = lineup || autoLineup(homeT);
@@ -240,7 +241,7 @@ function createService(seed) {
     gs.mine.pitcher = starter || pickStarter(homeT);
     gs.theirs.lineup = autoLineup(awayT);
     gs.theirs.roster = firstTeam(awayT);
-    gs.theirs.pitcher = pickStarter(awayT);
+    gs.theirs.pitcher = starterAway || pickStarter(awayT);
     return new GameEngine(gs, { seed: rng.randrange(2 ** 31), difficulty: difficulty || 'NORMAL' });
   }
 
@@ -413,17 +414,84 @@ function createService(seed) {
     if (S.day < S.length && S.day % 4 === 0 && S.offerDay !== S.day) genOffers();
     if (S.day >= S.length) {
       S.done = true;
-      S.champion = standings()[0].name;
-      pushArticle({ tag: '시즌', title: `${shortTeam(S.champion)}, ${S.year} 시즌 우승`, sub: `${S.length}경기 대장정 마무리`, body: `${josa(S.champion, '이', '가')} ${S.year} 시즌 정상에 올랐다. 우리 팀 ${myTeam().name}은(는) ${standings().find(r => r.user).rank}위로 시즌을 마쳤다.` });
-      settleFinance();                       // 수입·연봉 정산
-      bankruptcyCheck();                     // 자금이 바닥나면 강제 매각 / 파산
-      openContracts();                       // 계약이 끝나는 선수와 재계약 협상
-      openDraft();                           // 시즌이 끝나면 신인 드래프트 개막
+      S.regular = standings()[0].name;
+      startPost();                           // 포스트시즌 시작 (우리 팀이 못 올라가면 바로 끝까지 진행)
+      if (!S.post.userIn) postRunAll();
     }
     dirty = true;
   }
 
   // ── 조회 ──
+  // ── 포스트시즌 (KBO 방식: 상위 5팀 — 와일드카드 결정전 → 준플레이오프 → 플레이오프 → 한국시리즈) ──
+  // 상금(만원): 우승·준우승·3위·4위·5위로 차등. 와일드카드는 4위가 1승 어드밴티지(5위는 2연승해야 통과), 준PO·PO 5전 3선승, 결승 7전 4선승
+  const POST_PRIZE = [100000, 60000, 35000, 20000, 10000];
+  const POST_RANK = ['우승', '준우승', '3위(플레이오프 탈락)', '4위(준플레이오프 탈락)', '5위(와일드카드 탈락)'];
+  const postFinalName = () => ({ KBO: '한국시리즈', NPB: '일본시리즈', MLB: '월드시리즈' }[S.league] || '챔피언십 시리즈');
+  const postLabel = st => ({ wc: '와일드카드 결정전', semi: '준플레이오프', po: '플레이오프', ks: postFinalName() }[st] || '');
+  const postTeam = name => S.teams.find(t => t.name === name);
+  function postSeries(stage, a, b, need, wa = 0, wb = 0) { S.post.stage = stage; S.post.cur = { stage, label: postLabel(stage), a, b, need, wa, wb, games: [], winner: null }; }
+  function startPost() {
+    const seeds = standings().slice(0, 5).map(r => r.name);
+    S.post = { seeds, cur: null, series: [], stage: 'wc', champion: null, ranks: {}, userIn: seeds.includes(myTeam().name), done: false };
+    postSeries('wc', seeds[3], seeds[4], 2, 1, 0);
+  }
+  function postUserSeries() { const P = S.post; if (!P || P.done || !P.cur) return null; const me = myTeam().name; return P.cur.a === me || P.cur.b === me ? P.cur : null; }
+  function postPlayGame(userEngine) {
+    const P = S.post, c = P.cur, me = myTeam().name;
+    let e, A = c.a, B = c.b;
+    if (userEngine) { e = userEngine; A = me; B = c.a === me ? c.b : c.a; }
+    else {
+      const n = c.games.length, sp = t => { const l = firstTeam(t).filter(p => p.pos === 'SP').sort((x, y) => y.ovr - x.ovr).slice(0, 4); return l.length ? l[n % l.length] : null; };      // 4선발 로테이션
+      e = buildGame(postTeam(A), postTeam(B), { starter: sp(postTeam(A)), starterAway: sp(postTeam(B)) }); e.autoMine = true; e.run(MODE.GAME);
+    }
+    const sa = e.gs.mine.score, sb = e.gs.theirs.score, winner = sa > sb ? A : B;
+    if (winner === c.a) c.wa++; else c.wb++;
+    c.games.push(`${A} ${sa} : ${sb} ${B}`);
+    if (c.wa >= c.need || c.wb >= c.need) postSeriesDone();
+    dirty = true;
+  }
+  function postSeriesDone() {
+    const P = S.post, c = P.cur, win = c.wa >= c.need ? c.a : c.b, lose = win === c.a ? c.b : c.a;
+    c.winner = win; P.series.push(c);
+    pushArticle({ tag: '포스트시즌', title: `${shortTeam(win)}, ${shortTeam(lose)} 꺾고 ${c.label} ${c.stage === 'ks' ? '우승' : '통과'}`, sub: `${c.label} ${c.wa}-${c.wb}`, body: `${c.label}에서 ${josa(win, '이', '가')} ${lose}을(를) ${Math.max(c.wa, c.wb)}승 ${Math.min(c.wa, c.wb)}패로 꺾었다.` });
+    if (c.stage === 'wc') { P.ranks[lose] = 5; postSeries('semi', P.seeds[2], win, 3); }
+    else if (c.stage === 'semi') { P.ranks[lose] = 4; postSeries('po', P.seeds[1], win, 3); }
+    else if (c.stage === 'po') { P.ranks[lose] = 3; postSeries('ks', P.seeds[0], win, 4); }
+    else { P.ranks[lose] = 2; P.ranks[win] = 1; P.champion = win; P.done = true; P.stage = 'done'; P.cur = null; finalizePost(); }
+  }
+  function postRunAll() { let g = 0; while (S.post && !S.post.done && g++ < 60) postPlayGame(); }
+  function finalizePost() {                      // 포스트시즌이 끝나면: 우승·상금·재정 결산·계약·드래프트
+    const P = S.post, me = myTeam();
+    S.champion = P.champion;
+    pushArticle({ tag: '시즌', title: `${shortTeam(S.champion)}, ${S.year} ${postFinalName()} 우승`, sub: `${S.length}경기 정규시즌 + 포스트시즌`, body: `${josa(S.champion, '이', '가')} ${S.year} 시즌 정상에 올랐다. 우리 팀 ${me.name}은(는) 정규시즌 ${standings().find(r => r.user).rank}위${P.ranks[me.name] ? `, 포스트시즌 ${POST_RANK[P.ranks[me.name] - 1]}` : ''}로 시즌을 마쳤다.` });
+    const rk = P.ranks[me.name];
+    if (rk) fund(POST_PRIZE[rk - 1], `포스트시즌 상금 · ${POST_RANK[rk - 1]}`);
+    settleFinance();                       // 수입·연봉 정산
+    bankruptcyCheck();                     // 자금이 바닥나면 강제 매각 / 파산
+    openContracts();                       // 계약이 끝나는 선수와 재계약 협상
+    openDraft();                           // 시즌이 끝나면 신인 드래프트 개막
+  }
+  function postView() {
+    const P = S.post;
+    if (!P) return { active: false };
+    const me = myTeam().name, st = standings(), c = P.cur, us = postUserSeries();
+    return {
+      active: true, done: P.done, userIn: P.userIn, stage: P.stage, stageLabel: P.done ? '포스트시즌 종료' : postLabel(P.stage), finalName: postFinalName(),
+      seeds: P.seeds.map((n, i) => { const r = st.find(x => x.name === n) || {}; return { seed: i + 1, name: n, w: r.w, l: r.l, mine: n === me, rank: P.ranks[n] || null }; }),
+      cur: c && { label: c.label, a: c.a, b: c.b, wa: c.wa, wb: c.wb, need: c.need, games: c.games },
+      history: P.series.map(x => ({ label: x.label, a: x.a, b: x.b, wa: x.wa, wb: x.wb, winner: x.winner, games: x.games })).reverse(),
+      champion: P.champion, myRank: P.ranks[me] || null, next: us ? { opponent: us.a === me ? us.b : us.a, label: us.label, score: `${us.a === me ? us.wa : us.wb}-${us.a === me ? us.wb : us.wa}` } : null,
+      prizes: POST_PRIZE.map((v, i) => ({ rank: i + 1, label: POST_RANK[i], amount: v, text: money(v), team: Object.keys(P.ranks).find(n => P.ranks[n] === i + 1) || null })),
+    };
+  }
+  function postQuick(mode) {
+    const P = S.post;
+    if (!P || P.done) return [409, { error: '진행 중인 포스트시즌이 없습니다.' }];
+    if (mode === 'all') postRunAll();
+    else if (mode === 'series') { const n = P.series.length; let g = 0; while (!P.done && P.series.length === n && g++ < 12) postPlayGame(); }
+    else postPlayGame();
+    return [200, { post: postView(), season: seasonView() }];
+  }
   function standings() {
     const rows = S.teams.map(t => ({ id: t.id, name: t.name, league: t.league, user: t.user, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak,
       pct: t.w + t.l ? t.w / (t.w + t.l) : 0 }));
@@ -474,7 +542,7 @@ function createService(seed) {
     return {
       year: S.year, mode: S.mode, league: S.league, day: S.day, length: S.length,
       leagueLabel: LEAGUE_LABEL[S.league], started: S.started !== false, myName: myTeam().name, myGroup: myTeam().group,
-      allStar: { ...S.allStar, due: allStarDue() }, done: S.done, champion: S.champion, tp: S.tp, difficulty: S.difficulty,
+      allStar: { ...S.allStar, due: allStarDue() }, done: S.done, champion: S.champion, post: S.post ? { pending: !S.post.done, userIn: S.post.userIn, rank: S.post.ranks[myTeam().name] || null } : null, tp: S.tp, difficulty: S.difficulty,
       today: oppId === null ? null : isGhost(oppId) ? { opponent: '휴식일', oppStrength: 0, bye: true } : { opponent: team(oppId).name, oppStrength: teamStrength(team(oppId)) },
       myStrength: teamStrength(myTeam()),
       standings: standings(), recent: S.recent.slice(-5).reverse(), news: S.news,
@@ -542,6 +610,7 @@ function createService(seed) {
       day: S.day, length: S.length, kind: g.kind || 'season', title: g.title || '',
     };
     if (gs.done && g.kind === 'allstar' && S.allStar.done) d.extra = S.allStar.mvp ? [`MVP: ${S.allStar.mvp}`] : [];
+    if (gs.done && g.kind === 'post' && S.post) { const last = S.post.series[S.post.series.length - 1], cur = S.post.cur; d.extra = cur ? [`${cur.label} ${cur.a} ${cur.wa} : ${cur.wb} ${cur.b}`] : last ? [`${last.label} 종료 ${last.wa}-${last.wb}`] : []; }
     if (gs.done && g.kind === 'intl' && S.intl) {
       const last = S.intl.results[S.intl.results.length - 1];
       d.extra = (last ? last.games : []).concat(S.intl.champion ? [`🏆 우승: ${COUNTRY_NAME[S.intl.champion]}`] : []);
@@ -574,6 +643,11 @@ function createService(seed) {
       const sq = allStarSquads();
       return [200, { kind, title: '⭐ 올스타전', teamName: sq.mine.name, opponent: sq.theirs.name, roster: setupRows(sq.mine.roster) }];
     }
+    if (kind === 'post') {
+      const us = postUserSeries(); if (!us) return [409, { error: '지휘할 포스트시즌 경기가 없습니다.' }];
+      const t = myTeam(), opp = us.a === t.name ? us.b : us.a;
+      return [200, { kind: 'post', title: `🏆 ${us.label}`, teamName: t.name, opponent: opp, roster: setupRows(t.roster) }];
+    }
     const I = S.intl, opp = I && I.stage !== 'done' ? intlUserMatch() : null;
     if (!opp) return [409, { error: '지휘할 국가대표 경기가 없습니다.' }];
     const t = intlTeamObj(I.mine);
@@ -581,7 +655,7 @@ function createService(seed) {
   }
   function newGame(body) {
     const kind = body.kind || 'season';
-    if (kind === 'allstar' || kind === 'intl') {
+    if (kind === 'allstar' || kind === 'intl' || kind === 'post') {
       let engine, title;
       if (kind === 'allstar') {
         if (!allStarDue()) return [409, { error: '지금은 올스타전이 없습니다.' }];
@@ -589,6 +663,12 @@ function createService(seed) {
         engine = buildGame(sq.mine, sq.theirs, lineupFrom(sq.mine, body));
         engine.autoBenchMine = true;
         title = '⭐ 올스타전';
+      } else if (kind === 'post') {
+        const us = postUserSeries(); if (!us) return [409, { error: '지휘할 포스트시즌 경기가 없습니다.' }];
+        const m = myTeam(), opp = postTeam(us.a === m.name ? us.b : us.a);
+        engine = buildGame(m, opp, { lineup: lineupFrom(m, body).lineup || userPlan().lineup, starter: lineupFrom(m, body).starter || userPlan().starter, difficulty: S.difficulty });
+        engine.autoBenchMine = (S.plan || {}).autoSubs !== false;
+        title = `🏆 ${us.label} ${(us.a === m.name ? us.wa : us.wb)}-${(us.a === m.name ? us.wb : us.wa)}`;
       } else {
         const I = S.intl;
         const opp = I && I.stage !== 'done' ? intlUserMatch() : null;
@@ -628,6 +708,7 @@ function createService(seed) {
     g.finished = true;
     if (g.kind === 'allstar') recordAllStar(g.engine);
     else if (g.kind === 'intl') intlFinishRound(g.engine);
+    else if (g.kind === 'post') postPlayGame(g.engine);
     else finishDay(g.engine);
   }
 
@@ -1677,7 +1758,7 @@ function createService(seed) {
     const pl = Object.values(S.players).map(p => [p.id, p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era, p.fatigue, p.first || 0, p.last || 0, p.most || '',
       p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookie ? 1 : 0, p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
     const teams = S.teams.map(t => ({ id: t.id, name: t.name, user: t.user, group: t.group, league: t.league, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak, roster: t.roster.map(p => p.id) }));
-    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], hall: S.hall || [], funds: S.funds || 0, ledger: S.ledger || [], bankrupt: !!S.bankrupt, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
+    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], hall: S.hall || [], post: S.post || null, regular: S.regular || null, funds: S.funds || 0, ledger: S.ledger || [], bankrupt: !!S.bankrupt, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
       devReport: S.devReport || null, mode: S.mode, year: S.year, length: S.length, difficulty: S.difficulty, day: S.day, tp: S.tp, done: S.done, champion: S.champion,
       recent: S.recent, news: S.news, schedule: S.schedule, stats: S.stats, players: pl, teams };
   }
@@ -1698,7 +1779,7 @@ function createService(seed) {
       if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.bats = b.bats; p.throws = b.throws; p.en = b.en; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
     });
     const teams = o.teams.map(t => ({ group: '', league: o.league || 'KBO', ...t, roster: t.roster.map(id => players[id]).filter(Boolean) }));
-    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], hall: o.hall || [], funds: o.funds || 0, ledger: o.ledger || [], bankrupt: !!o.bankrupt, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
+    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], hall: o.hall || [], post: o.post || null, regular: o.regular || null, funds: o.funds || 0, ledger: o.ledger || [], bankrupt: !!o.bankrupt, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
       voices: o.voices || [], trades: o.trades || [], draft: o.draft && o.draft.pool.every(r => DB_BY_ID.has(r[8] || r[0])) ? o.draft : null,   // 옛 가상 신인 드래프트 저장은 버림
       devReport: o.devReport || null, offers: o.offers || [], offerDay: o.offerDay || 0,
       mode: o.mode || 'current', year: o.year, length: o.length, difficulty: o.difficulty, day: o.day, tp: o.tp, done: o.done, champion: o.champion,
@@ -1744,7 +1825,7 @@ function createService(seed) {
     else if (key === 'GET api/draft') res = [200, draftView()];
     else if (key === 'POST api/draft/pick') res = draftPick(body);
     else if (key === 'POST api/draft/auto') res = draftAutoAll();
-    else if (key === 'POST api/setup') res = setupView(body.kind === 'intl' ? 'intl' : 'allstar');
+    else if (key === 'POST api/setup') res = setupView(['intl', 'post'].includes(body.kind) ? body.kind : 'allstar');
     else if (key === 'GET api/schedule') res = [200, scheduleView()];
     else if (key === 'GET api/articles') res = [200, { articles: (S.articles || []).slice(0, 40) }];
     else if (key === 'GET api/locker') res = [200, { voices: (S.voices || []).slice().reverse(),
@@ -1763,6 +1844,8 @@ function createService(seed) {
     else if (key === 'POST api/contract') res = contractAct(body);
     else if (key === 'GET api/scouts') res = [200, { scouts: scoutInfo(), funds: S.funds, fundsText: money(S.funds), found: foundPlayers().length }];
     else if (key === 'POST api/scouts/hire') res = scoutHire(body);
+    else if (key === 'GET api/post') res = [200, postView()];
+    else if (key === 'POST api/post/quick') res = postQuick(body.mode);
     else if (key === 'GET api/hall') res = [200, { hall: S.hall || [], numbers: (S.hall || []).filter(x => x.number && x.mine), legends: hallLegends() }];
     else if (key === 'GET api/retired') res = [200, { retired: (S.retired || []).slice(0, 80), last: S.retiredLast || [] }];
     else if (key === 'GET api/league') res = [200, leagueView()];

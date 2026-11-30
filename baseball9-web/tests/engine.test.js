@@ -3,7 +3,13 @@ const assert = require('node:assert');
 const fs = require('fs'), path = require('path');
 const COUNTRY_BY_ID = (() => { const m = new Map(); new Function('m', fs.readFileSync(path.join(__dirname, '..', 'src', 'players.js'), 'utf8').replace('const PLAYERS', 'var PLAYERS') + ';PLAYERS.forEach(r => m.set(r[0], r[12]));')(m); return m; })();
 const DB_BY = id => ({ country: COUNTRY_BY_ID.get(String(id).split('@')[0]) });
-const { createService, GameEngine, GameState, Player, MODE, positionalLineup } = require('./load');
+const { createService: rawCreateService, GameEngine, GameState, Player, MODE, positionalLineup } = require('./load');
+// 포스트시즌은 시즌 종료 뒤 별도 단계라, 기존 테스트가 '시즌 종료 = 우승·정산·드래프트 완료'를 가정하므로 자동으로 마무리해 줌 (포스트시즌 전용 테스트는 svc.keepPost = true)
+function createService(...a) {
+  const svc = rawCreateService(...a), d = svc.dispatch.bind(svc);
+  svc.dispatch = (m, p, b) => { const r = d(m, p, b); if (!svc.keepPost && p !== '/api/post/quick' && svc.state && svc.state.post && !svc.state.post.done) d('POST', '/api/post/quick', { mode: 'all' }); return r; };
+  return svc;
+}
 
 const mk = (n, pos, ovr) => new Player(n, pos, '국내', 27, ovr, ovr, 1, 1, 'T', 2024);
 function newGame(ovr = 75, seed = 1) {
@@ -117,8 +123,8 @@ test('시즌: 끝까지 자동 진행 시 기록이 서로 맞음', () => {
   const svc = createService(12);
   svc.dispatch('POST', '/api/season/quick', { days: 100 });
   svc.dispatch('POST', '/api/allstar/auto', {});
-  const r = svc.dispatch('POST', '/api/season/quick', { days: 100 });
-  const s = r.payload.season;
+  svc.dispatch('POST', '/api/season/quick', { days: 100 });
+  const s = svc.dispatch('GET', '/api/season').payload;
   assert.ok(s.done);
   assert.ok(s.champion);
   const W = s.standings.reduce((a, t) => a + t.w, 0), L = s.standings.reduce((a, t) => a + t.l, 0);
@@ -1058,4 +1064,36 @@ test('명예의 전당·영구 결번: 은퇴한 스타는 헌액되고 우리 �
   const st = JSON.parse(JSON.stringify(svc.exportState())), svc2 = createService(1);
   assert.ok(svc2.importState(st));
   assert.strictEqual(svc2.dispatch('GET', '/api/hall').payload.hall.length, h.hall.length, '저장 후에도 유지');
+});
+
+test('포스트시즌: 상위 5팀 와일드카드 → 준PO → PO → 한국시리즈, 차등 상금(우승~5위), 직접 지휘 경기 반영', () => {
+  const svc = createService(31); svc.keepPost = true;
+  svc.dispatch('POST', '/api/season/quick', { days: 18 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 18 });
+  let v = svc.dispatch('GET', '/api/post').payload;
+  assert.ok(v.active && v.seeds.length === 5);
+  assert.strictEqual(v.stageLabel, v.userIn ? '와일드카드 결정전' : '포스트시즌 종료');
+  assert.strictEqual(JSON.stringify(v.prizes.map(p => p.amount)), JSON.stringify([100000, 60000, 35000, 20000, 10000]), '차등 상금');
+  if (v.userIn) {
+    assert.ok(!svc.dispatch('GET', '/api/season').payload.champion, '포스트시즌 끝나기 전엔 우승팀 미정');
+    let guard = 0;
+    while (!v.done && guard++ < 40) {
+      if (v.next) {
+        const g = svc.dispatch('POST', '/api/game', { kind: 'post' }); assert.strictEqual(g.status, 200);
+        svc.dispatch('POST', `/api/game/${g.payload.state.gameId}/advance`, { mode: 'game', ack: true });
+        v = svc.dispatch('GET', '/api/post').payload;
+      } else v = svc.dispatch('POST', '/api/post/quick', { mode: 'series' }).payload.post;
+    }
+  }
+  assert.ok(v.done && v.champion);
+  assert.strictEqual(v.seeds.filter(t => t.rank).length, 5, '5팀 모두 순위 확정');
+  assert.strictEqual(JSON.stringify(v.seeds.map(t => t.rank).sort()), '[1,2,3,4,5]');
+  const s = svc.dispatch('GET', '/api/season').payload;
+  assert.strictEqual(s.champion, v.champion);
+  const fin = svc.dispatch('GET', '/api/finance').payload;
+  const mine = v.seeds.find(t => t.mine);
+  if (mine) assert.ok(fin.ledger.some(l => /포스트시즌 상금/.test(l.label)), '진출팀은 상금 지급');
+  assert.ok(svc.dispatch('GET', '/api/articles').payload.articles.some(a => a.tag === '포스트시즌'));
+  const st = JSON.parse(JSON.stringify(svc.exportState())), svc2 = createService(1);
+  assert.ok(svc2.importState(st));
+  assert.strictEqual(svc2.dispatch('GET', '/api/post').payload.champion, v.champion);
 });
