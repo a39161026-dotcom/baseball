@@ -447,13 +447,22 @@ function createService(seed) {
     postSeries('wc', seeds[3], seeds[4], 2, 1, 0);
   }
   function postUserSeries() { const P = S.post; if (!P || P.done || !P.cur) return null; const me = myTeam().name; return P.cur.a === me || P.cur.b === me ? P.cur : null; }
+  // 월드 챔피언십은 리그 수준 차이를 없애 공평하게: 세 리그 우승팀의 1군 평균 능력치를 모두 같은 값(세 팀 평균)으로 맞춘 채 붙음 (선수 구성·투타 균형·운으로 승부)
+  const teamOvrAvg = t => { const f = firstTeam(t); return f.reduce((a, p) => a + p.ovr, 0) / Math.max(1, f.length); };
+  const postAdj = (t, on) => {
+    if (!on || !S.post.gTarget) return t;
+    const d = S.post.gTarget - teamOvrAvg(t);
+    return { name: t.name, league: t.league, roster: t.roster.map(p => { const c = clonePlayer(p); c.ovr = clamp(Math.round(p.ovr + d), 40, 99); c.farm = p.farm; c.setFatigue(0); return c; }) };
+  };
+  const postGrand = () => !!S.post && ['g1', 'g2'].includes(S.post.stage);
   function postPlayGame(userEngine) {
     const P = S.post, c = P.cur, me = myTeam().name;
     let e, A = c.a, B = c.b;
     if (userEngine) { e = userEngine; A = me; B = c.a === me ? c.b : c.a; }
     else {
       const n = c.games.length, sp = t => { const l = firstTeam(t).filter(p => p.pos === 'SP').sort((x, y) => y.ovr - x.ovr).slice(0, 4); return l.length ? l[n % l.length] : null; };      // 4선발 로테이션
-      e = buildGame(postTeam(A), postTeam(B), { starter: sp(postTeam(A)), starterAway: sp(postTeam(B)) }); e.autoMine = true; e.run(MODE.GAME);
+      const adj = postGrand(), TA = postAdj(postTeam(A), adj), TB = postAdj(postTeam(B), adj);
+      e = buildGame(TA, TB, { starter: sp(TA), starterAway: sp(TB) }); e.autoMine = true; e.run(MODE.GAME);
     }
     const sa = e.gs.mine.score, sb = e.gs.theirs.score, winner = sa > sb ? A : B;
     if (winner === c.a) c.wa++; else c.wb++;
@@ -482,9 +491,10 @@ function createService(seed) {
     else if (c.stage === 'ks') {
       P.ranks[lose] = 2; P.ranks[win] = 1;
       if (P.sub) { P.champion = win; P.done = true; P.stage = 'done'; P.cur = null; }
-      else if (P.multi) {                                   // 리그 우승팀끼리: 약한 리그 우승팀 둘이 먼저(g1), 이긴 팀이 가장 강한 리그 우승팀과 최종전(g2)
-        const champs = [{ lg: P.league, t: win }, ...P.others.map(o => ({ lg: o.league, t: o.champion }))].sort((x, y) => leagueStrength(x.t) - leagueStrength(y.t));
+      else if (P.multi) {                                   // 리그 우승팀끼리: 추첨으로 두 팀이 먼저(g1), 이긴 팀이 부전승 팀과 최종전(g2)
+        const champs = [{ lg: P.league, t: win }, ...P.others.map(o => ({ lg: o.league, t: o.champion }))].map(x => [rng.random(), x]).sort((x, y) => x[0] - y[0]).map(x => x[1]);        // 추첨으로 최종전 부전승 팀을 정함
         P.grand = champs.map(x => x.t);
+        P.gTarget = P.grand.reduce((a, n) => a + teamOvrAvg(postTeam(n)), 0) / P.grand.length;
         postSeries('g1', champs[0].t, champs[1].t, 3);
         if (champs.length < 3) P.grand = champs.map(x => x.t);
       } else postFinish(win);
@@ -493,7 +503,6 @@ function createService(seed) {
       if (P.grand.length > 2) postSeries('g2', win, P.grand[2], 4); else postFinish(win);
     } else if (c.stage === 'g2') { P.ranks[lose] = 2; postFinish(win); }
   }
-  const leagueStrength = name => { const t = postTeam(name); return t ? teamStrength(t) + ({ MLB: 6, NPB: 2, KBO: 0 }[t.league] || 0) : 0; };     // 리그 수준 차이(MLB 최상위)를 반영해 최종전 시드 배정
   function postFinish(win) { const P = S.post; P.ranks[win] = 1; P.champion = win; P.done = true; P.stage = 'done'; P.cur = null; finalizePost(); }
   function postRunAll() { let g = 0; while (S.post && !S.post.done && g++ < 60) postPlayGame(); }
   function finalizePost() {                      // 포스트시즌이 끝나면: 우승·상금·재정 결산·계약·드래프트
@@ -760,8 +769,9 @@ function createService(seed) {
         title = '⭐ 올스타전';
       } else if (kind === 'post') {
         const us = postUserSeries(); if (!us) return [409, { error: '지휘할 포스트시즌 경기가 없습니다.' }];
-        const m = myTeam(), opp = postTeam(us.a === m.name ? us.b : us.a);
-        engine = buildGame(m, opp, { lineup: lineupFrom(m, body).lineup || userPlan().lineup, starter: lineupFrom(m, body).starter || userPlan().starter, difficulty: S.difficulty });
+        const adj = postGrand(), m0 = myTeam(), m = postAdj(m0, adj), opp = postAdj(postTeam(us.a === m0.name ? us.b : us.a), adj);
+        const byId = id => m.roster.find(p => p.id === id), lf = lineupFrom(m, body), up = userPlan();
+        engine = buildGame(m, opp, { lineup: lf.lineup || up.lineup.map(p => byId(p.id) || p), starter: lf.starter || (up.starter && byId(up.starter.id)) || up.starter, difficulty: S.difficulty });
         engine.autoBenchMine = (S.plan || {}).autoSubs !== false;
         title = `🏆 ${us.label} ${(us.a === m.name ? us.wa : us.wb)}-${(us.a === m.name ? us.wb : us.wa)}`;
       } else {
