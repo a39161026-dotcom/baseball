@@ -145,7 +145,7 @@ function createService(seed) {
       stats: {}, tp: keep && S ? S.tp : 10, recent: [], news: [], done: false, champion: null,
       allStar: { day: length >= 18 ? Math.floor(length / 2) : -1, done: false, result: null },
       intl: S && S.intl || null, voices: carry ? carry.voices : [], trades: carry ? carry.trades : [],
-      draft: null, post: null, regular: null, devReport, offers: [], offerDay: 0, plan: keep && S ? S.plan : null, funds: keep && S ? S.funds : 0, ledger: keep && S ? (S.ledger || []) : [], talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [], hall: keep && S ? (S.hall || []) : [],
+      draft: null, post: null, regular: null, devReport, offers: [], offerDay: 0, plan: keep && S ? S.plan : null, funds: keep && S ? S.funds : 0, ledger: keep && S ? (S.ledger || []) : [], talks: [], finance: null, scout: keep && S ? (S.scout || { nextFree: 0 }) : { nextFree: 0 }, found: keep && S ? (S.found || []) : [], articles: keep && S ? (S.articles || []) : [], history: [], retired: keep && S ? (S.retired || []) : [], hall: keep && S ? (S.hall || []) : [], awards: null, awardsHist: keep && S ? (S.awardsHist || []) : [],
     };
     prevLeader = null;
     teams.forEach(t => t.roster.forEach(ensurePay));
@@ -475,6 +475,7 @@ function createService(seed) {
   function finalizePost() {                      // 포스트시즌이 끝나면: 우승·상금·재정 결산·계약·드래프트
     const P = S.post, me = myTeam();
     S.champion = P.champion;
+    giveAwards();                          // 정규시즌 MVP · 골든글러브
     const cand = Object.entries(P.perf || {}).filter(([, x]) => x.team === P.champion).sort((a, b) => b[1].score - a[1].score)[0];
     if (cand) P.mvp = { id: cand[0], name: cand[1].name, team: cand[1].team, score: Math.round(cand[1].score * 10) / 10 };
     pushArticle({ tag: '시즌', title: `${shortTeam(S.champion)}, ${S.year} ${postFinalName()} 우승`, sub: `${S.length}경기 정규시즌 + 포스트시즌`, body: `${josa(S.champion, '이', '가')} ${S.year} 시즌 정상에 올랐다. 우리 팀 ${me.name}은(는) 정규시즌 ${standings().find(r => r.user).rank}위${P.ranks[me.name] ? `, 포스트시즌 ${POST_RANK[P.ranks[me.name] - 1]}` : ''}로 시즌을 마쳤다.` });
@@ -488,6 +489,50 @@ function createService(seed) {
     bankruptcyCheck();                     // 자금이 바닥나면 강제 매각 / 파산
     openContracts();                       // 계약이 끝나는 선수와 재계약 협상
     openDraft();                           // 시즌이 끝나면 신인 드래프트 개막
+  }
+  // ── 시즌 어워드: MVP · 골든글러브 (정규시즌 기록 기준, 리그별) ──
+  // 점수 = 평균 선수 대비 '만든 득점(타자: 추정 득점생산, 투수: 막은 실점)'. 우리 팀 수상자는 상금과 사기 보너스
+  const AWARD_MVP = 50000, AWARD_GG = 10000;
+  const GG_SLOTS = [['P', '투수', 1], ['C', '포수', 1], ['1B', '1루수', 1], ['2B', '2루수', 1], ['3B', '3루수', 1], ['SS', '유격수', 1], ['OF', '외야수', 3], ['DH', '지명타자', 1]];
+  function computeAwards() {
+    const me = myTeam(), out = { year: S.year, leagues: {} }, games = Math.max(1, S.day);
+    [...new Set(S.teams.map(t => t.league))].forEach(lg => {
+      const teams = S.teams.filter(t => t.league === lg), ps = teams.flatMap(t => t.roster.map(p => ({ p, team: t.name, mine: !!t.user })));
+      const bats = ps.map(x => ({ ...x, r: batRow(x.p) })).filter(x => x.r && x.r.pa >= games * 2.2 && !x.p.isPitcher);
+      const pits = ps.map(x => ({ ...x, r: pitRow(x.p) })).filter(x => x.r && x.r.outs >= games * 2.4 && x.p.isPitcher);
+      const tb = r => r.h + r.d2 + 2 * r.d3 + 3 * r.hr, rc = r => r.ab + r.bb ? (r.h + r.bb) * tb(r) / (r.ab + r.bb) + 0.5 * (r.sb || 0) : 0;
+      const totPA = bats.reduce((a, x) => a + x.r.pa, 0), totRC = bats.reduce((a, x) => a + rc(x.r), 0), perPA = totPA ? totRC / totPA : 0;
+      const totOuts = pits.reduce((a, x) => a + x.r.outs, 0), totR = pits.reduce((a, x) => a + x.r.r, 0), perOut = totOuts ? totR / totOuts : 0;
+      bats.forEach(x => { x.score = rc(x.r) - perPA * x.r.pa; });
+      pits.forEach(x => { x.score = perOut * x.r.outs - x.r.r + 0.5 * (x.r.w || 0); });
+      const pick = (x, extra) => ({ id: x.p.id, name: x.p.name, pos: x.p.pos, team: x.team, mine: x.mine, score: Math.round(x.score * 10) / 10, line: x.r.era !== undefined && x.p.isPitcher ? `${x.r.w || 0}승 ${x.r.k}삼진 평균자책 ${x.r.era === null ? '-' : x.r.era.toFixed(2)}` : `타율 ${x.r.avg.toFixed(3)} ${x.r.hr}홈런 ${x.r.rbi}타점 OPS ${x.r.ops.toFixed(3)}`, ...extra });
+      const all = [...bats, ...pits].sort((a, b) => b.score - a.score);
+      const res = { mvp: all[0] ? pick(all[0]) : null, golden: [] };
+      GG_SLOTS.forEach(([pos, label, n]) => {
+        const pool = pos === 'P' ? pits.filter(x => x.p.pos === 'SP') : pos === 'OF' ? bats.filter(x => x.p.pos === 'OF') : bats.filter(x => x.p.pos === pos);
+        [...pool].sort((a, b) => b.score - a.score).slice(0, n).forEach(x => res.golden.push(pick(x, { slot: label })));
+      });
+      out.leagues[lg] = res;
+    });
+    return out;
+  }
+  function giveAwards() {
+    const A = S.awards = computeAwards(), me = myTeam();
+    (S.awardsHist = S.awardsHist || []).unshift(A); if (S.awardsHist.length > 12) S.awardsHist.length = 12;
+    Object.entries(A.leagues).forEach(([lg, r]) => {
+      const tag = Object.keys(A.leagues).length > 1 ? `[${lg}] ` : '';
+      if (r.mvp) {
+        pushArticle({ tag: '어워드', title: `${tag}${r.mvp.name}, ${S.year} 정규시즌 MVP`, sub: `${r.mvp.team} · ${r.mvp.line}`, body: `${r.mvp.team}의 ${r.mvp.name}${hasBatchim(r.mvp.name) ? '이' : '가'} ${S.year} 시즌 MVP에 선정됐다. (${r.mvp.line})` });
+        if (r.mvp.mine) reward(r.mvp, AWARD_MVP, '정규시즌 MVP', 20);
+      }
+      const mine = r.golden.filter(g => g.mine);
+      if (r.golden.length) pushArticle({ tag: '어워드', title: `${tag}${S.year} 골든글러브 발표`, sub: r.golden.slice(0, 4).map(g => `${g.slot} ${g.name}`).join(' · ') + ' 외', body: `${S.year} 골든글러브 수상자: ` + r.golden.map(g => `${g.slot} ${g.name}(${shortTeam(g.team)})`).join(', ') + '.' });
+      mine.forEach(g => reward(g, AWARD_GG, `골든글러브(${g.slot})`, 10));
+    });
+  }
+  function reward(w, amount, label, moraleUp) {
+    fund(amount, `${label} 상금 · ${w.name}`);
+    const p = S.players[w.id]; if (p) { p.morale = Math.min(100, (p.morale === undefined ? 60 : p.morale) + moraleUp); gainXp(p, 40); }
   }
   function postView() {
     const P = S.post;
@@ -1767,7 +1812,7 @@ function createService(seed) {
     const pl = Object.values(S.players).map(p => [p.id, p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era, p.fatigue, p.first || 0, p.last || 0, p.most || '',
       p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookie ? 1 : 0, p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
     const teams = S.teams.map(t => ({ id: t.id, name: t.name, user: t.user, group: t.group, league: t.league, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak, roster: t.roster.map(p => p.id) }));
-    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], hall: S.hall || [], post: S.post || null, regular: S.regular || null, funds: S.funds || 0, ledger: S.ledger || [], bankrupt: !!S.bankrupt, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
+    return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], hall: S.hall || [], awards: S.awards || null, awardsHist: S.awardsHist || [], post: S.post || null, regular: S.regular || null, funds: S.funds || 0, ledger: S.ledger || [], bankrupt: !!S.bankrupt, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
       devReport: S.devReport || null, mode: S.mode, year: S.year, length: S.length, difficulty: S.difficulty, day: S.day, tp: S.tp, done: S.done, champion: S.champion,
       recent: S.recent, news: S.news, schedule: S.schedule, stats: S.stats, players: pl, teams };
   }
@@ -1788,7 +1833,7 @@ function createService(seed) {
       if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.bats = b.bats; p.throws = b.throws; p.en = b.en; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
     });
     const teams = o.teams.map(t => ({ group: '', league: o.league || 'KBO', ...t, roster: t.roster.map(id => players[id]).filter(Boolean) }));
-    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], hall: o.hall || [], post: o.post || null, regular: o.regular || null, funds: o.funds || 0, ledger: o.ledger || [], bankrupt: !!o.bankrupt, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
+    S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], hall: o.hall || [], awards: o.awards || null, awardsHist: o.awardsHist || [], post: o.post || null, regular: o.regular || null, funds: o.funds || 0, ledger: o.ledger || [], bankrupt: !!o.bankrupt, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
       voices: o.voices || [], trades: o.trades || [], draft: o.draft && o.draft.pool.every(r => DB_BY_ID.has(r[8] || r[0])) ? o.draft : null,   // 옛 가상 신인 드래프트 저장은 버림
       devReport: o.devReport || null, offers: o.offers || [], offerDay: o.offerDay || 0,
       mode: o.mode || 'current', year: o.year, length: o.length, difficulty: o.difficulty, day: o.day, tp: o.tp, done: o.done, champion: o.champion,
@@ -1853,6 +1898,7 @@ function createService(seed) {
     else if (key === 'POST api/contract') res = contractAct(body);
     else if (key === 'GET api/scouts') res = [200, { scouts: scoutInfo(), funds: S.funds, fundsText: money(S.funds), found: foundPlayers().length }];
     else if (key === 'POST api/scouts/hire') res = scoutHire(body);
+    else if (key === 'GET api/awards') res = [200, { current: S.awards || null, history: S.awardsHist || [], prizes: { mvp: money(AWARD_MVP), golden: money(AWARD_GG) } }];
     else if (key === 'GET api/post') res = [200, postView()];
     else if (key === 'POST api/post/quick') res = postQuick(body.mode);
     else if (key === 'GET api/hall') res = [200, { hall: S.hall || [], numbers: (S.hall || []).filter(x => x.number && x.mine), legends: hallLegends() }];

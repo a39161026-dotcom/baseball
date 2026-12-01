@@ -1100,3 +1100,23 @@ test('포스트시즌: 상위 5팀 와일드카드 → 준PO → PO → 한국�
   assert.ok(svc2.importState(st));
   assert.strictEqual(svc2.dispatch('GET', '/api/post').payload.champion, v.champion);
 });
+
+test('시즌 어워드: 정규시즌 MVP·골든글러브(포지션별) 선정, 우리 팀 수상자는 상금', () => {
+  const svc = createService(14);
+  svc.dispatch('POST', '/api/season/quick', { days: 18 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 18 });
+  const a = svc.dispatch('GET', '/api/awards').payload;
+  assert.ok(a.current && a.current.leagues.KBO, '어워드 발표');
+  const r = a.current.leagues.KBO;
+  assert.ok(r.mvp && r.mvp.name && r.mvp.team);
+  const slots = new Set(r.golden.map(g => g.slot));
+  assert.ok(['투수', '포수', '1루수', '2루수', '3루수', '유격수', '외야수', '지명타자'].filter(x => slots.has(x)).length >= 6, '골든글러브 포지션: ' + [...slots]);
+  assert.ok(r.golden.filter(g => g.slot === '외야수').length <= 3);
+  assert.strictEqual(new Set(r.golden.map(g => g.id)).size, r.golden.length, '한 선수가 두 번 받지 않음');
+  assert.ok(svc.dispatch('GET', '/api/articles').payload.articles.some(x => x.tag === '어워드'));
+  const ledger = svc.dispatch('GET', '/api/finance').payload.ledger;
+  const mineWin = r.golden.some(g => g.mine) || (r.mvp && r.mvp.mine);
+  if (mineWin) assert.ok(ledger.some(l => /MVP 상금|골든글러브/.test(l.label)), '우리 선수 수상 → 상금');
+  const st = JSON.parse(JSON.stringify(svc.exportState())), svc2 = createService(1);
+  assert.ok(svc2.importState(st));
+  assert.strictEqual(svc2.dispatch('GET', '/api/awards').payload.history.length, 1);
+});
