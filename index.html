@@ -602,6 +602,8 @@
         <input id="scoutQ" type="search" placeholder="이름 검색 (예: 이승엽, 이치로, Ruth)" autocomplete="off">
         <select id="scoutLeague" aria-label="리그"><option value="">전체 리그</option><option value="KBO">KBO</option><option value="NPB">NPB</option><option value="MLB">MLB</option></select>
         <select id="scoutPos" aria-label="포지션"><option value="">전체 포지션</option><option value="P">투수 전체</option><option value="SP">선발 SP</option><option value="RP">불펜 RP</option><option value="H">야수 전체</option><option value="C">포수 C</option><option value="1B">1루 1B</option><option value="2B">2루 2B</option><option value="3B">3루 3B</option><option value="SS">유격 SS</option><option value="OF">외야 OF</option><option value="DH">지명 DH</option></select>
+        <select id="scoutAge" aria-label="나이"><option value="">전체 나이</option><option value="u24">24세 이하</option><option value="a25">25~29세</option><option value="a30">30~34세</option><option value="a35">35세 이상</option></select>
+        <select id="scoutSort" aria-label="정렬"><option value="ovr">능력치 순</option><option value="pot">잠재력 순</option><option value="age">어린 순</option><option value="ageDesc">나이 많은 순</option></select>
         <label class="lbl" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="scoutAll"> 역대 선수 포함</label>
       </div>
       <p class="savebar" id="scoutCount"></p>
@@ -35347,7 +35349,7 @@ function createService(seed) {
     if (!p.birthYear) return p.age;
     if (S.mode === 'year') return Math.max(18, S.year - p.birthYear);
     const lg = LEAGUES[p.league];
-    return lg && p.last >= lg.last - 1 ? S.year - p.birthYear : Math.max(18, (p.era || 0) - p.birthYear || p.age);
+    return lg && p.last >= lg.last - 2 ? S.year - p.birthYear : Math.max(18, (p.era || 0) - p.birthYear || p.age);      // 최근 3시즌 안에 뛴 선수 = 현역(FA 마켓 기준과 같음)
   }
   function initAge(p) { if (p.birthYear) p.age = ageFor(p); }
   function joinMyTeam(p) {
@@ -35998,10 +36000,12 @@ function createService(seed) {
     const q = String(body.q || '').trim().toLowerCase();
     const league = body.league || '';
     const pos = body.pos || '';
-    const all = !!body.all;
+    const all = !!body.all, ageSel = String(body.age || ''), sortBy = ['pot', 'age', 'ageDesc'].includes(body.sort) ? body.sort : 'ovr';
+    const ageOk = p => { const a = ageFor(p); return !ageSel || (ageSel === 'u24' ? a <= 24 : ageSel === 'a25' ? a >= 25 && a <= 29 : ageSel === 'a30' ? a >= 30 && a <= 34 : a >= 35); };
     const recent = p => p.last >= (S.mode === 'year' ? S.year - 3 : LEAGUES[p.league].last - 2);
     const match = p => {
       if (league && p.league !== league) return false;
+      if (!ageOk(p)) return false;
       if (pos === 'P' ? !p.isPitcher : pos === 'H' ? p.isPitcher : pos && p.pos !== pos) return false;
       if (q && !p.name.toLowerCase().includes(q) && !(p.en || (DB_BY_ID.get(String(p.id).split('@')[0]) || {}).en || '').toLowerCase().includes(q)) return false;
       return true;
@@ -36011,10 +36015,10 @@ function createService(seed) {
     for (const base of DB) {
       const p = S.players[base.id] || base;      // 팀에 있는 선수는 현재(훈련 반영) 상태로
       if (!match(p)) continue;
-      if (!all && (ownerOfP(p) || !recent(p))) continue;          // FA 마켓: 소속 없는 현역만
+      if (!all && (ownerOfP(p) || !recent(p) || ageFor(p) >= 40)) continue;        // FA 마켓: 40세 이상은 곧바로 은퇴하므로 제외          // FA 마켓: 소속 없는 현역만
       res.push(p);
     }
-    res.sort((a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
+    res.sort(sortBy === 'pot' ? (a, b) => b.potential - a.potential || b.ovr - a.ovr : sortBy === 'age' ? (a, b) => ageFor(a) - ageFor(b) || b.ovr - a.ovr : sortBy === 'ageDesc' ? (a, b) => ageFor(b) - ageFor(a) || b.ovr - a.ovr : (a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
     const seenPerson = new Set(foundList.map(bpk)), uniq = [];
     res.forEach(p => { const k = bpk(p); if (!seenPerson.has(k)) { seenPerson.add(k); uniq.push(p); } });          // 리그를 오간 같은 사람은 한 줄(능력치 높은 쪽)로
     res.length = 0; res.push(...uniq);
@@ -37717,7 +37721,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) retr
     if (scoutSub === 'hire') renderHire(); else renderFa();
   }
   function renderFa() {
-    const r = api('POST', '/api/scout/search', { q: $('scoutQ').value, league: $('scoutLeague').value, pos: $('scoutPos').value, all: $('scoutAll').checked, limit: 60 });
+    const r = api('POST', '/api/scout/search', { q: $('scoutQ').value, league: $('scoutLeague').value, pos: $('scoutPos').value, age: $('scoutAge').value, sort: $('scoutSort').value, all: $('scoutAll').checked, limit: 60 });
     $('scoutTitle').textContent = `🤝 FA 마켓 · 구단자금 ${r.fundsText} · 로스터 ${r.rosterSize}/${r.rosterMax}`;
     $('scoutCount').textContent = r.total ? `${r.total.toLocaleString()}명 중 능력치 순 상위 ${r.results.length}명` : '조건에 맞는 선수가 없습니다.';
     if (!faSel || !r.results.find(x => x.id === faSel)) faSel = r.results.length ? r.results[0].id : null;
@@ -37755,7 +37759,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) retr
 
   $('scoutQ').addEventListener('input', () => { clearTimeout(scoutTimer); scoutTimer = setTimeout(renderScout, 250); });
   $('scoutLeague').onchange = renderScout;
-  $('scoutPos').onchange = renderScout;
+  $('scoutPos').onchange = renderScout; $('scoutAge').onchange = renderScout; $('scoutSort').onchange = renderScout;
 
   // ── 국가대표 ──
   function fillCountries(byEra) {            // 선택한 대표팀 종류(현역/역대)에 맞는 참가국 목록
