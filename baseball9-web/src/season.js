@@ -1446,11 +1446,12 @@ function createService(seed) {
     const out = [];
     for (let tries = 0; out.length < cfg.n && tries < 600; tries++) {
       const base = DB[rng.randrange(DB.length)];
-      if (owned.has(bpk(base))) continue;
+      if (owned.has(bpk(base)) || ageFor(base) >= 40) continue;
       let entry = null;
       const sea = SEASONS[base.id];
       if (sea && rng.random() < 0.45) {                       // 같은 선수의 특정 시즌 버전 ("09 양현종")
         const [y, t, o] = sea[rng.randrange(sea.length)];
+        if (base.birthYear && y - base.birthYear >= 40) continue;
         if (levelOf({ ovr: o }) >= cfg.lo && levelOf({ ovr: o }) <= cfg.hi) entry = { baseId: base.id, year: y, ovr: o, team: SEASON_TEAMS[t] };
       } else if (levelOf(base) >= cfg.lo && levelOf(base) <= cfg.hi) entry = { baseId: base.id };
       if (!entry || have.has(bpk(base))) continue;
@@ -1785,7 +1786,7 @@ function createService(seed) {
     const recent = p => p.last >= (S.mode === 'year' ? S.year - 3 : LEAGUES[p.league].last - 2);
     const match = p => {
       if (league && p.league !== league) return false;
-      if (!ageOk(p)) return false;
+      if (!ageOk(p) || ageFor(p) >= 40) return false;          // 40세 이상은 한 번 쓰고 은퇴하므로 FA·스카우트·역대 선수 어디에도 안 나옴
       if (pos === 'P' ? !p.isPitcher : pos === 'H' ? p.isPitcher : pos && p.pos !== pos) return false;
       if (q && !p.name.toLowerCase().includes(q) && !(p.en || (DB_BY_ID.get(String(p.id).split('@')[0]) || {}).en || '').toLowerCase().includes(q)) return false;
       return true;
@@ -1795,7 +1796,7 @@ function createService(seed) {
     for (const base of DB) {
       const p = S.players[base.id] || base;      // 팀에 있는 선수는 현재(훈련 반영) 상태로
       if (!match(p)) continue;
-      if (!all && (ownerOfP(p) || !recent(p) || ageFor(p) >= 40)) continue;        // FA 마켓: 40세 이상은 곧바로 은퇴하므로 제외          // FA 마켓: 소속 없는 현역만
+      if (!all && (ownerOfP(p) || !recent(p))) continue;          // FA 마켓: 소속 없는 현역만
       res.push(p);
     }
     res.sort(sortBy === 'pot' ? (a, b) => b.potential - a.potential || b.ovr - a.ovr : sortBy === 'age' ? (a, b) => ageFor(a) - ageFor(b) || b.ovr - a.ovr : sortBy === 'ageDesc' ? (a, b) => ageFor(b) - ageFor(a) || b.ovr - a.ovr : (a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));

@@ -1171,7 +1171,7 @@ test('FA 마켓·스카우트 목록의 나이 = 영입 후 나이 (현역 스�
 test('FA 마켓: 나이 필터·정렬(잠재력/어린 순), 40세 이상은 FA에서 제외', () => {
   const svc = createService(3);
   const q = b => svc.dispatch('POST', '/api/scout/search', { limit: 40, ...b }).payload.results;
-  assert.ok(q({}).every(r => r.age < 40), 'FA 에 40세 이상 없음');
+  assert.ok(q({}).every(r => r.age < 40) && q({ all: true }).every(r => r.age < 40), 'FA·역대 목록 모두 40세 이상 없음');
   const y = q({ age: 'u24' }); assert.ok(y.length >= 5 && y.every(r => r.age <= 24), '24세 이하 필터');
   const o = q({ age: 'a35' }); assert.ok(o.length >= 3 && o.every(r => r.age >= 35));
   const byAge = q({ sort: 'age' }); assert.ok(byAge.every((r, i) => i === 0 || byAge[i - 1].age <= r.age), '어린 순');
