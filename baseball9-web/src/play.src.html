@@ -602,6 +602,8 @@
         <input id="scoutQ" type="search" placeholder="이름 검색 (예: 이승엽, 이치로, Ruth)" autocomplete="off">
         <select id="scoutLeague" aria-label="리그"><option value="">전체 리그</option><option value="KBO">KBO</option><option value="NPB">NPB</option><option value="MLB">MLB</option></select>
         <select id="scoutPos" aria-label="포지션"><option value="">전체 포지션</option><option value="P">투수 전체</option><option value="SP">선발 SP</option><option value="RP">불펜 RP</option><option value="H">야수 전체</option><option value="C">포수 C</option><option value="1B">1루 1B</option><option value="2B">2루 2B</option><option value="3B">3루 3B</option><option value="SS">유격 SS</option><option value="OF">외야 OF</option><option value="DH">지명 DH</option></select>
+        <select id="scoutAge" aria-label="나이"><option value="">전체 나이</option><option value="u24">24세 이하</option><option value="a25">25~29세</option><option value="a30">30~34세</option><option value="a35">35세 이상</option></select>
+        <select id="scoutSort" aria-label="정렬"><option value="ovr">능력치 순</option><option value="pot">잠재력 순</option><option value="age">어린 순</option><option value="ageDesc">나이 많은 순</option></select>
         <label class="lbl" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="scoutAll"> 역대 선수 포함</label>
       </div>
       <p class="savebar" id="scoutCount"></p>
@@ -1663,7 +1665,7 @@
     if (scoutSub === 'hire') renderHire(); else renderFa();
   }
   function renderFa() {
-    const r = api('POST', '/api/scout/search', { q: $('scoutQ').value, league: $('scoutLeague').value, pos: $('scoutPos').value, all: $('scoutAll').checked, limit: 60 });
+    const r = api('POST', '/api/scout/search', { q: $('scoutQ').value, league: $('scoutLeague').value, pos: $('scoutPos').value, age: $('scoutAge').value, sort: $('scoutSort').value, all: $('scoutAll').checked, limit: 60 });
     $('scoutTitle').textContent = `🤝 FA 마켓 · 구단자금 ${r.fundsText} · 로스터 ${r.rosterSize}/${r.rosterMax}`;
     $('scoutCount').textContent = r.total ? `${r.total.toLocaleString()}명 중 능력치 순 상위 ${r.results.length}명` : '조건에 맞는 선수가 없습니다.';
     if (!faSel || !r.results.find(x => x.id === faSel)) faSel = r.results.length ? r.results[0].id : null;
@@ -1701,7 +1703,7 @@
 
   $('scoutQ').addEventListener('input', () => { clearTimeout(scoutTimer); scoutTimer = setTimeout(renderScout, 250); });
   $('scoutLeague').onchange = renderScout;
-  $('scoutPos').onchange = renderScout;
+  $('scoutPos').onchange = renderScout; $('scoutAge').onchange = renderScout; $('scoutSort').onchange = renderScout;
 
   // ── 국가대표 ──
   function fillCountries(byEra) {            // 선택한 대표팀 종류(현역/역대)에 맞는 참가국 목록

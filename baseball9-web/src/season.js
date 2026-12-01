@@ -1129,7 +1129,7 @@ function createService(seed) {
     if (!p.birthYear) return p.age;
     if (S.mode === 'year') return Math.max(18, S.year - p.birthYear);
     const lg = LEAGUES[p.league];
-    return lg && p.last >= lg.last - 1 ? S.year - p.birthYear : Math.max(18, (p.era || 0) - p.birthYear || p.age);
+    return lg && p.last >= lg.last - 2 ? S.year - p.birthYear : Math.max(18, (p.era || 0) - p.birthYear || p.age);      // 최근 3시즌 안에 뛴 선수 = 현역(FA 마켓 기준과 같음)
   }
   function initAge(p) { if (p.birthYear) p.age = ageFor(p); }
   function joinMyTeam(p) {
@@ -1780,10 +1780,12 @@ function createService(seed) {
     const q = String(body.q || '').trim().toLowerCase();
     const league = body.league || '';
     const pos = body.pos || '';
-    const all = !!body.all;
+    const all = !!body.all, ageSel = String(body.age || ''), sortBy = ['pot', 'age', 'ageDesc'].includes(body.sort) ? body.sort : 'ovr';
+    const ageOk = p => { const a = ageFor(p); return !ageSel || (ageSel === 'u24' ? a <= 24 : ageSel === 'a25' ? a >= 25 && a <= 29 : ageSel === 'a30' ? a >= 30 && a <= 34 : a >= 35); };
     const recent = p => p.last >= (S.mode === 'year' ? S.year - 3 : LEAGUES[p.league].last - 2);
     const match = p => {
       if (league && p.league !== league) return false;
+      if (!ageOk(p)) return false;
       if (pos === 'P' ? !p.isPitcher : pos === 'H' ? p.isPitcher : pos && p.pos !== pos) return false;
       if (q && !p.name.toLowerCase().includes(q) && !(p.en || (DB_BY_ID.get(String(p.id).split('@')[0]) || {}).en || '').toLowerCase().includes(q)) return false;
       return true;
@@ -1793,10 +1795,10 @@ function createService(seed) {
     for (const base of DB) {
       const p = S.players[base.id] || base;      // 팀에 있는 선수는 현재(훈련 반영) 상태로
       if (!match(p)) continue;
-      if (!all && (ownerOfP(p) || !recent(p))) continue;          // FA 마켓: 소속 없는 현역만
+      if (!all && (ownerOfP(p) || !recent(p) || ageFor(p) >= 40)) continue;        // FA 마켓: 40세 이상은 곧바로 은퇴하므로 제외          // FA 마켓: 소속 없는 현역만
       res.push(p);
     }
-    res.sort((a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
+    res.sort(sortBy === 'pot' ? (a, b) => b.potential - a.potential || b.ovr - a.ovr : sortBy === 'age' ? (a, b) => ageFor(a) - ageFor(b) || b.ovr - a.ovr : sortBy === 'ageDesc' ? (a, b) => ageFor(b) - ageFor(a) || b.ovr - a.ovr : (a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
     const seenPerson = new Set(foundList.map(bpk)), uniq = [];
     res.forEach(p => { const k = bpk(p); if (!seenPerson.has(k)) { seenPerson.add(k); uniq.push(p); } });          // 리그를 오간 같은 사람은 한 줄(능력치 높은 쪽)로
     res.length = 0; res.push(...uniq);
