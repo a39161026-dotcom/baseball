@@ -1157,3 +1157,13 @@ test('통합 리그 포스트시즌: 리그별로 따로 5팀 포스트시즌 �
   assert.strictEqual(svc.dispatch('GET', '/api/season').payload.champion, v.champion);
   assert.ok(leagueOf(v.champion), '우승팀은 3개 리그 우승팀 중 하나: ' + champLeagues);
 });
+
+test('FA 마켓·스카우트 목록의 나이 = 영입 후 나이 (현역 스타가 영입하면 갑자기 40세가 되지 않음)', () => {
+  const svc = createService(3); svc.state.funds = 10 ** 7;
+  const res = svc.dispatch('POST', '/api/scout/search', { all: true, limit: 60 }).payload.results.filter(r => !r.owner).slice(0, 12);
+  assert.ok(res.length >= 8);
+  res.forEach(r => {
+    const g = svc.dispatch('POST', '/api/scout/sign', { id: r.id });
+    if (g.status === 200) assert.strictEqual(g.payload.player.age, r.age, `${r.name}: 목록 ${r.age}세 → 영입 후 ${g.payload.player.age}세`);
+  });
+});

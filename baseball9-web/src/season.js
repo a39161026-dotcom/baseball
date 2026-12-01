@@ -1125,12 +1125,13 @@ function createService(seed) {
   // ══ 구단 운영: 나이·사기·라커룸·성장/노쇠·트레이드·드래프트 ══
 
   // 나이: 현역 선수는 실제 나이, 은퇴 선수(레전드)는 전성기 나이로 시작
-  function initAge(p) {
-    if (!p.birthYear) return;
-    if (S.mode === 'year') { p.age = Math.max(18, S.year - p.birthYear); return; }
+  function ageFor(p) {                      // 영입·입단 때 실제로 적용될 나이 (목록에 보이는 나이와 같아야 함)
+    if (!p.birthYear) return p.age;
+    if (S.mode === 'year') return Math.max(18, S.year - p.birthYear);
     const lg = LEAGUES[p.league];
-    p.age = lg && p.last >= lg.last - 1 ? S.year - p.birthYear : Math.max(18, (p.era || 0) - p.birthYear || p.age);
+    return lg && p.last >= lg.last - 1 ? S.year - p.birthYear : Math.max(18, (p.era || 0) - p.birthYear || p.age);
   }
+  function initAge(p) { if (p.birthYear) p.age = ageFor(p); }
   function joinMyTeam(p) {
     if (p.morale === undefined) p.morale = 60;
     if (!p.ageSet) { initAge(p); p.ageSet = true; }
@@ -1801,7 +1802,7 @@ function createService(seed) {
     res.length = 0; res.push(...uniq);
     const total = res.length + foundList.length;
     const row = (p, scouted) => { const ask = p.salary && ownerOf(p.id) ? p.salary : salaryFor(p); return {
-      id: p.id, name: p.name, pos: p.pos, league: p.league, ovr: p.ovr, potential: p.potential, age: p.age, level: levelOf(p),
+      id: p.id, name: p.name, pos: p.pos, league: p.league, ovr: p.ovr, potential: p.potential, age: ageFor(p), level: levelOf(p),
       team: p.team, first: p.first, last: p.last, owner: ownerOf(p.id), country: p.country, scouted: !!scouted,
       salary: ask, bonus: bonusFor(ask), years: yearsFor(p), cost: bonusFor(ask),
       sub: p.sub || null, ownerMine: ownerOf(p.id) === myTeam().name, stat: (p.isPitcher ? pitRow(p) : batRow(p)) || null, season: statLine(p) }; };
