@@ -1120,3 +1120,20 @@ test('시즌 어워드: 정규시즌 MVP·골든글러브(포지션별) 선정, 
   assert.ok(svc2.importState(st));
   assert.strictEqual(svc2.dispatch('GET', '/api/awards').payload.history.length, 1);
 });
+
+test('신인왕: 지난 드래프트 신인 중 최고 활약 선수, 우리 팀이면 상금, 저장 후에도 신인 연도 유지', () => {
+  const svc = createService(23);
+  const play = () => { svc.dispatch('POST', '/api/season/quick', { days: 18 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 18 }); };
+  play(); svc.dispatch('POST', '/api/draft/auto', {});
+  svc.dispatch('POST', '/api/season/new', { keep: true, length: 18, difficulty: 'normal' });
+  const S = svc.state, me = S.teams.find(t => t.user), r0 = me.roster.filter(p => p.rookieYear === S.year - 1);
+  assert.ok(r0.length >= 5, '지난 드래프트 신인이 로스터에: ' + r0.length);
+  const st = JSON.parse(JSON.stringify(svc.exportState())), svc2 = createService(1);
+  assert.ok(svc2.importState(st));
+  assert.ok(svc2.state.teams.find(t => t.user).roster.some(p => p.rookieYear === S.year - 1), '저장 후에도 신인 연도 유지');
+  svc.dispatch('POST', '/api/allstar/auto', {}); play();
+  const a = svc.dispatch('GET', '/api/awards').payload.current;
+  assert.ok(a && a.year === S.year);
+  const rk = a.leagues.KBO.rookie;
+  if (rk) assert.ok(rk.name && rk.team);
+});

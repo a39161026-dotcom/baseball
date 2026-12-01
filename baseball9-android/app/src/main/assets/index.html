@@ -34710,7 +34710,8 @@ function createService(seed) {
   }
   // ── 시즌 어워드: MVP · 골든글러브 (정규시즌 기록 기준, 리그별) ──
   // 점수 = 평균 선수 대비 '만든 득점(타자: 추정 득점생산, 투수: 막은 실점)'. 우리 팀 수상자는 상금과 사기 보너스
-  const AWARD_MVP = 50000, AWARD_GG = 10000;
+  const AWARD_MVP = 50000, AWARD_GG = 10000, AWARD_ROOKIE = 30000;
+  const rookieEligible = p => p.rookieYear ? S.year - p.rookieYear === 1 : p.age <= 22;      // 지난 드래프트 신인(처음 뛰는 시즌) 또는 22세 이하 첫 시즌 선수
   const GG_SLOTS = [['P', '투수', 1], ['C', '포수', 1], ['1B', '1루수', 1], ['2B', '2루수', 1], ['3B', '3루수', 1], ['SS', '유격수', 1], ['OF', '외야수', 3], ['DH', '지명타자', 1]];
   function computeAwards() {
     const me = myTeam(), out = { year: S.year, leagues: {} }, games = Math.max(1, S.day);
@@ -34725,7 +34726,9 @@ function createService(seed) {
       pits.forEach(x => { x.score = perOut * x.r.outs - x.r.r + 0.5 * (x.r.w || 0); });
       const pick = (x, extra) => ({ id: x.p.id, name: x.p.name, pos: x.p.pos, team: x.team, mine: x.mine, score: Math.round(x.score * 10) / 10, line: x.r.era !== undefined && x.p.isPitcher ? `${x.r.w || 0}승 ${x.r.k}삼진 평균자책 ${x.r.era === null ? '-' : x.r.era.toFixed(2)}` : `타율 ${x.r.avg.toFixed(3)} ${x.r.hr}홈런 ${x.r.rbi}타점 OPS ${x.r.ops.toFixed(3)}`, ...extra });
       const all = [...bats, ...pits].sort((a, b) => b.score - a.score);
-      const res = { mvp: all[0] ? pick(all[0]) : null, golden: [] };
+      const rk = [...ps.map(x => ({ ...x, r: x.p.isPitcher ? pitRow(x.p) : batRow(x.p) })).filter(x => x.r && rookieEligible(x.p) && (x.p.isPitcher ? x.r.outs >= games * 1.2 : x.r.pa >= games * 1.5))]
+        .map(x => { if (x.p.isPitcher) x.score = perOut * x.r.outs - x.r.r + 0.5 * (x.r.w || 0); else x.score = rc(x.r) - perPA * x.r.pa; return x; }).sort((a, b) => b.score - a.score);
+      const res = { mvp: all[0] ? pick(all[0]) : null, rookie: rk[0] ? pick(rk[0]) : null, golden: [] };
       GG_SLOTS.forEach(([pos, label, n]) => {
         const pool = pos === 'P' ? pits.filter(x => x.p.pos === 'SP') : pos === 'OF' ? bats.filter(x => x.p.pos === 'OF') : bats.filter(x => x.p.pos === pos);
         [...pool].sort((a, b) => b.score - a.score).slice(0, n).forEach(x => res.golden.push(pick(x, { slot: label })));
@@ -34742,6 +34745,10 @@ function createService(seed) {
       if (r.mvp) {
         pushArticle({ tag: '어워드', title: `${tag}${r.mvp.name}, ${S.year} 정규시즌 MVP`, sub: `${r.mvp.team} · ${r.mvp.line}`, body: `${r.mvp.team}의 ${r.mvp.name}${hasBatchim(r.mvp.name) ? '이' : '가'} ${S.year} 시즌 MVP에 선정됐다. (${r.mvp.line})` });
         if (r.mvp.mine) reward(r.mvp, AWARD_MVP, '정규시즌 MVP', 20);
+      }
+      if (r.rookie) {
+        pushArticle({ tag: '어워드', title: `${tag}${r.rookie.name}, ${S.year} 신인왕`, sub: `${r.rookie.team} · ${r.rookie.line}`, body: `${r.rookie.team}의 ${r.rookie.name}${hasBatchim(r.rookie.name) ? '이' : '가'} ${S.year} 시즌 신인왕에 올랐다. (${r.rookie.line})` });
+        if (r.rookie.mine) reward(r.rookie, AWARD_ROOKIE, '신인왕', 25);
       }
       const mine = r.golden.filter(g => g.mine);
       if (r.golden.length) pushArticle({ tag: '어워드', title: `${tag}${S.year} 골든글러브 발표`, sub: r.golden.slice(0, 4).map(g => `${g.slot} ${g.name}`).join(' · ') + ' 외', body: `${S.year} 골든글러브 수상자: ` + r.golden.map(g => `${g.slot} ${g.name}(${shortTeam(g.team)})`).join(', ') + '.' });
@@ -35844,7 +35851,7 @@ function createService(seed) {
   }
   function rookieOf(base, row) {                   // 20세 신인으로 입단: 능력치는 신인 수준, 잠재력은 통산 최고치
     const p = clonePlayer(base), peak = row[6], now = row[5];
-    p.ovr = now; p.potential = peak; p.birthYear = S.year - 20; p.age = 20; p.rookie = true;
+    p.ovr = now; p.potential = peak; p.birthYear = S.year - 20; p.age = 20; p.rookie = true; p.rookieYear = S.year;
     p.first = LEAGUES[p.league].last; p.last = LEAGUES[p.league].last; p.era = S.year;
     if (p.sub) p.sub = p.sub.map(v => clamp(Math.round(v - (peak - now)), 25, 99));
     return p;
@@ -36028,7 +36035,7 @@ function createService(seed) {
   // ── 저장 / 불러오기 ──
   function exportState() {
     const pl = Object.values(S.players).map(p => [p.id, p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era, p.fatigue, p.first || 0, p.last || 0, p.most || '',
-      p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookie ? 1 : 0, p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
+      p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookieYear || (p.rookie ? 1 : 0), p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
     const teams = S.teams.map(t => ({ id: t.id, name: t.name, user: t.user, group: t.group, league: t.league, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak, roster: t.roster.map(p => p.id) }));
     return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], hall: S.hall || [], awards: S.awards || null, awardsHist: S.awardsHist || [], post: S.post || null, regular: S.regular || null, funds: S.funds || 0, ledger: S.ledger || [], bankrupt: !!S.bankrupt, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
       devReport: S.devReport || null, mode: S.mode, year: S.year, length: S.length, difficulty: S.difficulty, day: S.day, tp: S.tp, done: S.done, champion: S.champion,
@@ -36041,7 +36048,7 @@ function createService(seed) {
       const p = new Player(name, pos, league, age, ovr, pot, sal, con, tm, era);
       p.id = id; p.fatigue = fat; p.first = first || 0; p.last = last || 0; p.most = most || '';
       if (morale !== null && morale !== undefined) p.morale = morale;
-      p.birthYear = by || 0; p.rookie = !!rookie; p.ageSet = !!ageSet; p.farm = !!farm; p.xp = xp || 0; p.xpLv = xpLv || 0;
+      p.birthYear = by || 0; p.rookie = !!rookie; p.rookieYear = rookie > 1 ? rookie : 0; p.ageSet = !!ageSet; p.farm = !!farm; p.xp = xp || 0; p.xpLv = xpLv || 0;
       if (sub) p.sub = sub;                  // 경험치로 오른 세부 능력치
       players[id] = p;
     });
@@ -36116,7 +36123,7 @@ function createService(seed) {
     else if (key === 'POST api/contract') res = contractAct(body);
     else if (key === 'GET api/scouts') res = [200, { scouts: scoutInfo(), funds: S.funds, fundsText: money(S.funds), found: foundPlayers().length }];
     else if (key === 'POST api/scouts/hire') res = scoutHire(body);
-    else if (key === 'GET api/awards') res = [200, { current: S.awards || null, history: S.awardsHist || [], prizes: { mvp: money(AWARD_MVP), golden: money(AWARD_GG) } }];
+    else if (key === 'GET api/awards') res = [200, { current: S.awards || null, history: S.awardsHist || [], prizes: { mvp: money(AWARD_MVP), golden: money(AWARD_GG), rookie: money(AWARD_ROOKIE) } }];
     else if (key === 'GET api/post') res = [200, postView()];
     else if (key === 'POST api/post/quick') res = postQuick(body.mode);
     else if (key === 'GET api/hall') res = [200, { hall: S.hall || [], numbers: (S.hall || []).filter(x => x.number && x.mine), legends: hallLegends() }];
@@ -37439,10 +37446,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) retr
     if (!a.current && !a.history.length) { box.hidden = true; return; }
     box.hidden = false;
     const cur = a.current || a.history[0];
-    $('awardTitle').textContent = `🏅 ${cur.year} 시즌 어워드 · MVP · 골든글러브`;
+    $('awardTitle').textContent = `🏅 ${cur.year} 시즌 어워드 · MVP · 신인왕 · 골든글러브`;
     const multi = Object.keys(cur.leagues).length > 1;
     $('awardNow').innerHTML = Object.entries(cur.leagues).map(([lg, r]) => (multi ? `<div style="color:var(--gold);font-weight:800;margin-top:6px">${lg}</div>` : '') +
       (r.mvp ? `<div class="newsline"><b>🏆 MVP</b> <b style="${r.mvp.mine ? 'color:var(--gold)' : ''}">${esc(r.mvp.name)}</b> <span class="muted">${esc(r.mvp.team)} · ${esc(r.mvp.line)}${r.mvp.mine ? ' · 상금 ' + a.prizes.mvp : ''}</span></div>` : '') +
+      (r.rookie ? `<div class="newsline"><b>🌟 신인왕</b> <b style="${r.rookie.mine ? 'color:var(--gold)' : ''}">${esc(r.rookie.name)}</b> <span class="muted">${esc(r.rookie.team)} · ${esc(r.rookie.line)}${r.rookie.mine ? ' · 상금 ' + a.prizes.rookie : ''}</span></div>` : '') +
       '<div class="muted" style="margin:6px 0 2px">🧤 골든글러브</div>' + r.golden.map(g => `<div class="newsline"><b>${esc(g.slot)}</b> <b style="${g.mine ? 'color:var(--gold)' : ''}">${esc(g.name)}</b> <span class="muted">${esc(g.team)} · ${esc(g.line)}${g.mine ? ' · 상금 ' + a.prizes.golden : ''}</span></div>`).join('')).join('');
     $('awardHist').innerHTML = a.history.length > 1 ? '지난 수상: ' + a.history.slice(1, 6).map(h => `${h.year} MVP ${Object.values(h.leagues).map(r => r.mvp ? esc(r.mvp.name) : '-').join('/')}`).join(' · ') : '';
   }

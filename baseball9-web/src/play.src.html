@@ -1428,10 +1428,11 @@
     if (!a.current && !a.history.length) { box.hidden = true; return; }
     box.hidden = false;
     const cur = a.current || a.history[0];
-    $('awardTitle').textContent = `🏅 ${cur.year} 시즌 어워드 · MVP · 골든글러브`;
+    $('awardTitle').textContent = `🏅 ${cur.year} 시즌 어워드 · MVP · 신인왕 · 골든글러브`;
     const multi = Object.keys(cur.leagues).length > 1;
     $('awardNow').innerHTML = Object.entries(cur.leagues).map(([lg, r]) => (multi ? `<div style="color:var(--gold);font-weight:800;margin-top:6px">${lg}</div>` : '') +
       (r.mvp ? `<div class="newsline"><b>🏆 MVP</b> <b style="${r.mvp.mine ? 'color:var(--gold)' : ''}">${esc(r.mvp.name)}</b> <span class="muted">${esc(r.mvp.team)} · ${esc(r.mvp.line)}${r.mvp.mine ? ' · 상금 ' + a.prizes.mvp : ''}</span></div>` : '') +
+      (r.rookie ? `<div class="newsline"><b>🌟 신인왕</b> <b style="${r.rookie.mine ? 'color:var(--gold)' : ''}">${esc(r.rookie.name)}</b> <span class="muted">${esc(r.rookie.team)} · ${esc(r.rookie.line)}${r.rookie.mine ? ' · 상금 ' + a.prizes.rookie : ''}</span></div>` : '') +
       '<div class="muted" style="margin:6px 0 2px">🧤 골든글러브</div>' + r.golden.map(g => `<div class="newsline"><b>${esc(g.slot)}</b> <b style="${g.mine ? 'color:var(--gold)' : ''}">${esc(g.name)}</b> <span class="muted">${esc(g.team)} · ${esc(g.line)}${g.mine ? ' · 상금 ' + a.prizes.golden : ''}</span></div>`).join('')).join('');
     $('awardHist').innerHTML = a.history.length > 1 ? '지난 수상: ' + a.history.slice(1, 6).map(h => `${h.year} MVP ${Object.values(h.leagues).map(r => r.mvp ? esc(r.mvp.name) : '-').join('/')}`).join(' · ') : '';
   }
