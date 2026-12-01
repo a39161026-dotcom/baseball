@@ -427,13 +427,23 @@ function createService(seed) {
   const POST_PRIZE = [100000, 60000, 35000, 20000, 10000];
   const POST_MVP = 20000;                                   // 포스트시즌 MVP 상금(만원): 우승팀 선수 중 활약 점수 1위, 소속이 우리 팀이면 지급
   const POST_RANK = ['우승', '준우승', '3위(플레이오프 탈락)', '4위(준플레이오프 탈락)', '5위(와일드카드 탈락)'];
-  const postFinalName = () => ({ KBO: '한국시리즈', NPB: '일본시리즈', MLB: '월드시리즈' }[S.league] || '챔피언십 시리즈');
-  const postLabel = st => ({ wc: '와일드카드 결정전', semi: '준플레이오프', po: '플레이오프', ks: postFinalName() }[st] || '');
+  // 3개 리그가 섞인 통합·월드 리그: 리그마다 따로 포스트시즌(5팀)을 치러 리그 우승팀을 가리고, 리그 우승팀끼리 월드 챔피언십 (MLB 팀이 한국시리즈를 휩쓰는 불공평을 없앰)
+  const postFinalName = P => ({ KBO: '한국시리즈', NPB: '일본시리즈', MLB: '월드시리즈' }[(P && P.league) || S.league] || '챔피언십 시리즈');
+  const postLabel = (st, P) => ({ wc: '와일드카드 결정전', semi: '준플레이오프', po: '플레이오프', ks: postFinalName(P), g1: '리그 우승팀 결정전', g2: '월드 챔피언십' }[st] || '');
   const postTeam = name => S.teams.find(t => t.name === name);
-  function postSeries(stage, a, b, need, wa = 0, wb = 0) { S.post.stage = stage; S.post.cur = { stage, label: postLabel(stage), a, b, need, wa, wb, games: [], winner: null }; }
+  function postSeries(stage, a, b, need, wa = 0, wb = 0) { S.post.stage = stage; S.post.cur = { stage, label: postLabel(stage, S.post), a, b, need, wa, wb, games: [], winner: null }; }
+  function simLeagueBracket(lg) {                 // 다른 리그의 포스트시즌은 바로 끝까지 진행해 리그 우승팀을 정함
+    const seeds = standings().filter(r => r.league === lg).slice(0, 5).map(r => r.name), saved = S.post;
+    S.post = { seeds, cur: null, series: [], stage: 'wc', champion: null, ranks: {}, userIn: false, done: false, league: lg, sub: true };
+    postSeries('wc', seeds[3], seeds[4], 2, 1, 0);
+    let g = 0; while (!S.post.done && g++ < 60) postPlayGame();
+    const res = S.post; S.post = saved; return { league: lg, champion: res.champion, series: res.series };
+  }
   function startPost() {
-    const seeds = standings().slice(0, 5).map(r => r.name);
-    S.post = { seeds, cur: null, series: [], stage: 'wc', champion: null, ranks: {}, userIn: seeds.includes(myTeam().name), done: false };
+    const multi = new Set(S.teams.map(t => t.league)).size > 1, ul = myTeam().league;
+    const seeds = standings().filter(r => !multi || r.league === ul).slice(0, 5).map(r => r.name);
+    const others = multi ? [...new Set(S.teams.map(t => t.league))].filter(l => l !== ul).map(simLeagueBracket) : [];
+    S.post = { seeds, cur: null, series: [], stage: 'wc', champion: null, ranks: {}, userIn: seeds.includes(myTeam().name), done: false, multi, league: multi ? ul : null, others };
     postSeries('wc', seeds[3], seeds[4], 2, 1, 0);
   }
   function postUserSeries() { const P = S.post; if (!P || P.done || !P.cur) return null; const me = myTeam().name; return P.cur.a === me || P.cur.b === me ? P.cur : null; }
@@ -469,8 +479,22 @@ function createService(seed) {
     if (c.stage === 'wc') { P.ranks[lose] = 5; postSeries('semi', P.seeds[2], win, 3); }
     else if (c.stage === 'semi') { P.ranks[lose] = 4; postSeries('po', P.seeds[1], win, 3); }
     else if (c.stage === 'po') { P.ranks[lose] = 3; postSeries('ks', P.seeds[0], win, 4); }
-    else { P.ranks[lose] = 2; P.ranks[win] = 1; P.champion = win; P.done = true; P.stage = 'done'; P.cur = null; finalizePost(); }
+    else if (c.stage === 'ks') {
+      P.ranks[lose] = 2; P.ranks[win] = 1;
+      if (P.sub) { P.champion = win; P.done = true; P.stage = 'done'; P.cur = null; }
+      else if (P.multi) {                                   // 리그 우승팀끼리: 약한 리그 우승팀 둘이 먼저(g1), 이긴 팀이 가장 강한 리그 우승팀과 최종전(g2)
+        const champs = [{ lg: P.league, t: win }, ...P.others.map(o => ({ lg: o.league, t: o.champion }))].sort((x, y) => leagueStrength(x.t) - leagueStrength(y.t));
+        P.grand = champs.map(x => x.t);
+        postSeries('g1', champs[0].t, champs[1].t, 3);
+        if (champs.length < 3) P.grand = champs.map(x => x.t);
+      } else postFinish(win);
+    } else if (c.stage === 'g1') {
+      P.ranks[lose] = 2;
+      if (P.grand.length > 2) postSeries('g2', win, P.grand[2], 4); else postFinish(win);
+    } else if (c.stage === 'g2') { P.ranks[lose] = 2; postFinish(win); }
   }
+  const leagueStrength = name => { const t = postTeam(name); return t ? teamStrength(t) + ({ MLB: 6, NPB: 2, KBO: 0 }[t.league] || 0) : 0; };     // 리그 수준 차이(MLB 최상위)를 반영해 최종전 시드 배정
+  function postFinish(win) { const P = S.post; P.ranks[win] = 1; P.champion = win; P.done = true; P.stage = 'done'; P.cur = null; finalizePost(); }
   function postRunAll() { let g = 0; while (S.post && !S.post.done && g++ < 60) postPlayGame(); }
   function finalizePost() {                      // 포스트시즌이 끝나면: 우승·상금·재정 결산·계약·드래프트
     const P = S.post, me = myTeam();
@@ -478,9 +502,9 @@ function createService(seed) {
     giveAwards();                          // 정규시즌 MVP · 골든글러브
     const cand = Object.entries(P.perf || {}).filter(([, x]) => x.team === P.champion).sort((a, b) => b[1].score - a[1].score)[0];
     if (cand) P.mvp = { id: cand[0], name: cand[1].name, team: cand[1].team, score: Math.round(cand[1].score * 10) / 10 };
-    pushArticle({ tag: '시즌', title: `${shortTeam(S.champion)}, ${S.year} ${postFinalName()} 우승`, sub: `${S.length}경기 정규시즌 + 포스트시즌`, body: `${josa(S.champion, '이', '가')} ${S.year} 시즌 정상에 올랐다. 우리 팀 ${me.name}은(는) 정규시즌 ${standings().find(r => r.user).rank}위${P.ranks[me.name] ? `, 포스트시즌 ${POST_RANK[P.ranks[me.name] - 1]}` : ''}로 시즌을 마쳤다.` });
+    pushArticle({ tag: '시즌', title: `${shortTeam(S.champion)}, ${S.year} ${P.multi ? '월드 챔피언십' : postFinalName(P)} 우승`, sub: `${S.length}경기 정규시즌 + 포스트시즌`, body: `${josa(S.champion, '이', '가')} ${S.year} 시즌 정상에 올랐다. 우리 팀 ${me.name}은(는) 정규시즌 ${standings().find(r => r.user).rank}위${P.ranks[me.name] ? `, 포스트시즌 ${POST_RANK[P.ranks[me.name] - 1]}` : ''}로 시즌을 마쳤다.` });
     if (P.mvp) {
-      pushArticle({ tag: '포스트시즌', title: `${P.mvp.name}, ${S.year} ${postFinalName()} MVP`, sub: `${P.mvp.team} · 활약 점수 ${P.mvp.score}`, body: `${P.mvp.team}의 ${P.mvp.name}${hasBatchim(P.mvp.name) ? '이' : '가'} ${S.year} 포스트시즌 MVP로 선정됐다.` });
+      pushArticle({ tag: '포스트시즌', title: `${P.mvp.name}, ${S.year} ${P.multi ? '월드 챔피언십' : postFinalName(P)} MVP`, sub: `${P.mvp.team} · 활약 점수 ${P.mvp.score}`, body: `${P.mvp.team}의 ${P.mvp.name}${hasBatchim(P.mvp.name) ? '이' : '가'} ${S.year} 포스트시즌 MVP로 선정됐다.` });
       if (P.mvp.team === me.name) { fund(POST_MVP, `포스트시즌 MVP 상금 · ${P.mvp.name}`); const mp = S.players[P.mvp.id]; if (mp) { mp.morale = Math.min(100, (mp.morale === undefined ? 60 : mp.morale) + 15); gainXp(mp, 60); voice(mp, 'MVP까지 받다니… 감독님 덕분입니다!', 'happy'); } }
     }
     const rk = P.ranks[me.name];
@@ -546,7 +570,8 @@ function createService(seed) {
     if (!P) return { active: false };
     const me = myTeam().name, st = standings(), c = P.cur, us = postUserSeries();
     return {
-      active: true, done: P.done, userIn: P.userIn, stage: P.stage, stageLabel: P.done ? '포스트시즌 종료' : postLabel(P.stage), finalName: postFinalName(),
+      active: true, done: P.done, userIn: P.userIn, stage: P.stage, stageLabel: P.done ? '포스트시즌 종료' : postLabel(P.stage, P), finalName: P.multi ? '월드 챔피언십' : postFinalName(P), leagueFinal: P.multi ? postFinalName(P) : null, league: P.league || null,
+      others: (P.others || []).map(o => ({ league: o.league, champion: o.champion, final: postFinalName({ league: o.league }) })),
       seeds: P.seeds.map((n, i) => { const r = st.find(x => x.name === n) || {}; return { seed: i + 1, name: n, w: r.w, l: r.l, mine: n === me, rank: P.ranks[n] || null }; }),
       cur: c && { label: c.label, a: c.a, b: c.b, wa: c.wa, wb: c.wb, need: c.need, games: c.games },
       history: P.series.map(x => ({ label: x.label, a: x.a, b: x.b, wa: x.wa, wb: x.wb, winner: x.winner, games: x.games })).reverse(),

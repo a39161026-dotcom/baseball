@@ -1444,6 +1444,7 @@
     box.hidden = false;
     $('postTitle').textContent = `🏆 포스트시즌 · ${v.done ? (v.champion ? `${v.finalName} 우승: ${v.champion}${v.mvp ? ' · MVP ' + v.mvp.name : ''}` : '종료') : v.stageLabel}${v.myRank ? ` · 우리 팀 ${v.myRank}위` : ''}`;
     $('postSeeds').innerHTML = '<div class="muted" style="margin-bottom:4px">진출 5팀 (정규시즌 순위순)</div>' + v.seeds.map(t => `<div class="newsline" style="display:flex;justify-content:space-between"><span>${t.seed}위 <b style="${t.mine ? 'color:var(--gold)' : ''}">${esc(t.name)}</b> <span class="muted">${t.w}승 ${t.l}패</span></span><b>${t.rank === 1 ? '🏆 우승' : t.rank ? t.rank + '위' : ''}</b></div>`).join('');
+    if (v.others && v.others.length) $('postSeeds').innerHTML += `<div class="muted" style="margin-top:6px">다른 리그 우승: ${v.others.map(o => `${o.league} ${esc(o.final)} <b>${esc(o.champion)}</b>`).join(' · ')}${v.leagueFinal ? ' → 리그 우승팀끼리 월드 챔피언십' : ''}</div>`;
     $('postCur').innerHTML = v.cur ? `<div style="font-weight:800;color:var(--gold)">${esc(v.cur.label)} <span class="muted" style="font-weight:400">(${v.cur.need}선승)</span></div><div style="font-size:18px;margin:4px 0">${esc(v.cur.a)} <b>${v.cur.wa}</b> : <b>${v.cur.wb}</b> ${esc(v.cur.b)}</div>` + (v.cur.games.length ? v.cur.games.map((g, i) => `<div class="newsline">${i + 1}차전 ${esc(g)}</div>`).join('') : '<div class="muted">아직 경기가 없습니다.</div>') : '';
     $('postBtns').hidden = v.done;
     $('postPlay').hidden = !v.next; $('postPlay').textContent = v.next ? `⚾ 내 경기 지휘 (vs ${v.next.opponent} · ${v.next.score})` : '⚾ 내 경기 지휘하기';

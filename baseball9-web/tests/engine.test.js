@@ -1137,3 +1137,23 @@ test('신인왕: 지난 드래프트 신인 중 최고 활약 선수, 우리 팀
   const rk = a.leagues.KBO.rookie;
   if (rk) assert.ok(rk.name && rk.team);
 });
+
+test('통합 리그 포스트시즌: 리그별로 따로 5팀 포스트시즌 → 리그 우승팀끼리 월드 챔피언십 (MLB 팀만 우승하는 불공평 방지)', () => {
+  const svc = createService(5); svc.keepPost = true;
+  svc.dispatch('POST', '/api/season/new', { league: 'ALL', length: 12, team: 'KIA타이거즈', difficulty: 'normal' });
+  svc.dispatch('POST', '/api/season/quick', { days: 6 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 6 });
+  let v = svc.dispatch('GET', '/api/post').payload;
+  assert.ok(v.active && v.multi !== false);
+  const S = svc.state, leagueOf = n => S.teams.find(t => t.name === n).league;
+  assert.ok(v.seeds.every(t => leagueOf(t.name) === 'KBO'), '내 리그(KBO) 5팀만 내 포스트시즌');
+  assert.strictEqual(v.others.length, 2);
+  assert.strictEqual(JSON.stringify(v.others.map(o => leagueOf(o.champion)).sort()), '["MLB","NPB"]', '다른 리그도 자기 리그 우승팀');
+  assert.strictEqual(v.leagueFinal, '한국시리즈');
+  const labels = new Set(); let guard = 0;
+  while (!v.done && guard++ < 60) { if (v.cur) labels.add(v.cur.label); v = svc.dispatch('POST', '/api/post/quick', { mode: 'game' }).payload.post; }
+  assert.ok(v.done && v.champion);
+  assert.ok(labels.has('한국시리즈') && labels.has('월드 챔피언십') && labels.has('리그 우승팀 결정전'), [...labels].join());
+  const champLeagues = [...new Set([v.champion, ...v.others.map(o => o.champion)].map(leagueOf))];
+  assert.strictEqual(svc.dispatch('GET', '/api/season').payload.champion, v.champion);
+  assert.ok(leagueOf(v.champion), '우승팀은 3개 리그 우승팀 중 하나: ' + champLeagues);
+});
