@@ -1152,7 +1152,8 @@ test('통합 리그 포스트시즌: 리그별로 따로 5팀 포스트시즌 �
   const labels = new Set(); let guard = 0;
   while (!v.done && guard++ < 60) { if (v.cur) labels.add(v.cur.label); v = svc.dispatch('POST', '/api/post/quick', { mode: 'game' }).payload.post; }
   assert.ok(v.done && v.champion);
-  assert.ok(labels.has('한국시리즈') && labels.has('월드 챔피언십') && labels.has('리그 우승팀 결정전'), [...labels].join());
+  v.history.forEach(h => labels.add(h.label));          // 내 팀이 탈락해 자동 진행된 경우도 기록에서 확인
+  assert.ok(labels.has('한국시리즈') && labels.has('월드 챔피언십') && labels.has('리그 우승팀 결정전'), 'labels=' + [...labels].join());
   const champLeagues = [...new Set([v.champion, ...v.others.map(o => o.champion)].map(leagueOf))];
   assert.strictEqual(svc.dispatch('GET', '/api/season').payload.champion, v.champion);
   assert.ok(leagueOf(v.champion), '우승팀은 3개 리그 우승팀 중 하나: ' + champLeagues);

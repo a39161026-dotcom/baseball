@@ -1573,9 +1573,12 @@ function createService(seed) {
       const tgt = targets[rng.randrange(targets.length)];
       if (usedGive.has(tgt.id)) continue;
       const tv = tradeValue(tgt);
-      const cand = t.roster.filter(p => tradeValue(p) * 1.05 <= tv && pk(p) !== pk(tgt) && p.isPitcher === tgt.isPitcher)
-        .sort((a, b) => b.ovr - a.ovr)[0];
-      if (!cand || cand.ovr < tgt.ovr - 4) continue;
+      // 비슷한 수준만 제안: 가치가 내 선수의 85~95%, 능력치 차이 5 이내, 나이 차이 6세 이내(너무 늙은 선수 X), 같은 역할(투수/야수·SP/RP), 되도록 같은 포지션
+      const score = p => Math.abs(tradeValue(p) / tv - 0.92) + (p.pos === tgt.pos ? 0 : 0.15) + Math.abs(p.age - tgt.age) * 0.01;
+      const cand = t.roster.filter(p => { const v = tradeValue(p); return v >= tv * 0.85 && v <= tv * 0.95 && pk(p) !== pk(tgt) && p.isPitcher === tgt.isPitcher && (!p.isPitcher || (p.pos === 'SP') === (tgt.pos === 'SP'))
+          && Math.abs(p.ovr - tgt.ovr) <= 5 && p.age - tgt.age <= 6 && p.age < 38; })
+        .sort((a, b) => score(a) - score(b))[0];
+      if (!cand) continue;
       const ev = tradeEval({ team: t.id, give: [tgt.id], get: [cand.id] });
       if (ev.verdict !== 'accept') continue;
       usedGive.add(tgt.id);
