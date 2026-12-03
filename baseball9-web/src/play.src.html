@@ -1796,7 +1796,7 @@
       const row = document.createElement('div');
       row.className = 'scout-row';
       const line = (label, p) => `<div><span class="muted">${label}</span> <b>${esc(p.name)}</b>${p.league !== 'KBO' ? lgTag(p.league) : ''} <span class="muted">${esc(p.pos)} · ${p.age}세 · OVR ${p.ovr}${p.potential > p.ovr ? '/' + p.potential : ''} · 가치 ${p.value}</span>${skillHtml(p.pos, p.sub)}</div>`;
-      row.innerHTML = `<div style="min-width:0"><div style="color:var(--gold);font-weight:600;margin-bottom:4px">${esc(o.message)}</div>${line('내보냄', o.give)}${line('받음', o.get)}</div>`;
+      row.innerHTML = `<div style="min-width:0"><div style="color:var(--gold);font-weight:600;margin-bottom:4px">${esc(o.message)}</div>${o.give.map(p => line('내보냄', p)).join('')}${o.get.map(p => line('받음', p)).join('')}</div>`;
       const btns = document.createElement('div');
       btns.style.cssText = 'display:flex;flex-direction:column;gap:6px';
       const yes = document.createElement('button'); yes.className = 'gold sm'; yes.textContent = '수락';

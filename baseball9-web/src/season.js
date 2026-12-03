@@ -1563,26 +1563,51 @@ function createService(seed) {
   // ── AI 트레이드 제안 ──
   // AI 구단이 우리 핵심 선수(젊거나 잠재력 큰 선수)를 원하고, 대신 그보다 능력치가 높은 노장(즉시전력)을 내놓음.
   // 제안은 언제나 평가에서 AI 가 수락할 만한(우리에게 손해일 수 있는) 조건이라, 받아들일지는 감독이 판단
+  // 상대 구단의 트레이드 제안: 1대1·1대2·2대1·2대2 (내가 여러 명을 주고받을 수 있듯 제안도 여러 명). 항상 비슷한 수준 — 받는 쪽 가치가 주는 쪽의 85~95%
   function genOffers() {
-    const me = myTeam();
+    const me = myTeam(), mine = me.roster.filter(p => !p.farm || tradeValue(p) > 3);
     const targets = [...me.roster].sort((a, b) => tradeValue(b) - tradeValue(a)).slice(0, 8);
     const teams = S.teams.filter(t => !t.user).map(t => [rng.random(), t]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
     const offers = [], usedGive = new Set();
+    const shapes = [[1, 1], [1, 2], [2, 1], [2, 2]];                                  // [내가 내줄 수, 받을 수]
+    const sum = l => l.reduce((a, p) => a + tradeValue(p), 0);
+    function attempt(t, tgt, g, k) {
+      const tv = tradeValue(tgt), give = [tgt];
+      if (g === 2) {                                                                     // 내 쪽 두 번째 선수: 가치가 중간쯤인 선수
+        const second = mine.filter(p => p !== tgt && !usedGive.has(p.id) && pk(p) !== pk(tgt) && tradeValue(p) >= tv * 0.25 && tradeValue(p) <= tv * 0.8 && p.isPitcher === tgt.isPitcher)
+          .sort((x, y) => tradeValue(y) - tradeValue(x))[rng.randrange(3)];
+        if (!second) return null;
+        give.push(second);
+      }
+      const gv = sum(give), pool = t.roster.filter(p => p.age < 38 && pk(p) !== pk(tgt) && !give.some(x => pk(x) === pk(p)));
+      let best = null, bestScore = 1e9;
+      for (let i = 0; i < 400; i++) {                                                    // 무작위 조합 중 가장 비슷한 것
+        const pick = [], used = new Set();
+        while (pick.length < k) { const p = pool[rng.randrange(pool.length)]; if (!used.has(p.id)) { used.add(p.id); pick.push(p); } }
+        const v = sum(pick), top = Math.max(...pick.map(p => p.ovr)), topGive = Math.max(...give.map(p => p.ovr));
+        if (v < gv * 0.85 || v > gv * 0.95) continue;
+        if (Math.abs(top - topGive) > (k === 1 ? 5 : 8) || pick.some(p => p.age - tgt.age > 7 || p.ovr < topGive - 18)) continue;      // 가장 좋은 선수의 능력치는 비슷, 나머지도 너무 처지지 않게
+        if (k === 1 && g === 1 && (pick[0].isPitcher !== tgt.isPitcher || (pick[0].isPitcher && (pick[0].pos === 'SP') !== (tgt.pos === 'SP')))) continue;
+        const score = Math.abs(v / gv - 0.92) + pick.filter(p => p.pos !== tgt.pos).length * 0.05;
+        if (score < bestScore) { bestScore = score; best = pick; }
+      }
+      if (!best) return null;
+      const ev = tradeEval({ team: t.id, give: give.map(p => p.id), get: best.map(p => p.id) });
+      return ev.verdict === 'accept' ? { give, best } : null;
+    }
+    const startShape = rng.randrange(shapes.length);
     for (const t of teams) {
       if (offers.length >= 3) break;
-      const tgt = targets[rng.randrange(targets.length)];
-      if (usedGive.has(tgt.id)) continue;
-      const tv = tradeValue(tgt);
-      // 비슷한 수준만 제안: 가치가 내 선수의 85~95%, 능력치 차이 5 이내, 나이 차이 6세 이내(너무 늙은 선수 X), 같은 역할(투수/야수·SP/RP), 되도록 같은 포지션
-      const score = p => Math.abs(tradeValue(p) / tv - 0.92) + (p.pos === tgt.pos ? 0 : 0.15) + Math.abs(p.age - tgt.age) * 0.01;
-      const cand = t.roster.filter(p => { const v = tradeValue(p); return v >= tv * 0.85 && v <= tv * 0.95 && pk(p) !== pk(tgt) && p.isPitcher === tgt.isPitcher && (!p.isPitcher || (p.pos === 'SP') === (tgt.pos === 'SP'))
-          && Math.abs(p.ovr - tgt.ovr) <= 5 && p.age - tgt.age <= 6 && p.age < 38; })
-        .sort((a, b) => score(a) - score(b))[0];
-      if (!cand) continue;
-      const ev = tradeEval({ team: t.id, give: [tgt.id], get: [cand.id] });
-      if (ev.verdict !== 'accept') continue;
-      usedGive.add(tgt.id);
-      offers.push({ id: newId(), team: t.id, give: [tgt.id], get: [cand.id], day: S.day });
+      let done = null;
+      for (let tries = 0; tries < 8 && !done; tries++) {                                 // 목표 선수를 바꿔 가며, 서로 다른 형태를 돌려 가며 시도
+        const tgt = targets[rng.randrange(targets.length)];
+        if (usedGive.has(tgt.id)) continue;
+        const [g, k] = shapes[(startShape + offers.length + tries) % shapes.length];
+        done = attempt(t, tgt, g, k);
+      }
+      if (!done) continue;
+      done.give.forEach(p => usedGive.add(p.id));
+      offers.push({ id: newId(), team: t.id, give: done.give.map(p => p.id), get: done.best.map(p => p.id), day: S.day });
     }
     S.offers = offers;
     S.offerDay = S.day;
@@ -1598,9 +1623,12 @@ function createService(seed) {
     });
     S.offers = live;
     return live.map(o => {
-      const t = team(o.team), give = me.roster.find(p => p.id === o.give[0]), get = t.roster.find(p => p.id === o.get[0]);
-      return { id: o.id, team: t.name, give: row(give), get: row(get),
-        message: `${t.name}: ${give.name} 선수를 데려오고 싶습니다. 대신 ${get.name}(${get.age}세, OVR ${get.ovr})을 드리겠습니다.` };
+      const t = team(o.team), give = o.give.map(id => me.roster.find(p => p.id === id)), get = o.get.map(id => t.roster.find(p => p.id === id));
+      const nm = l => l.map(p => p.name).join(', ');
+      return { id: o.id, team: t.name, give: give.map(row), get: get.map(row), kind: `${give.length}대${get.length}`,
+        message: give.length === 1 && get.length === 1
+          ? `${t.name}: ${give[0].name} 선수를 데려오고 싶습니다. 대신 ${get[0].name}(${get[0].age}세, OVR ${get[0].ovr})을 드리겠습니다.`
+          : `${t.name}: ${nm(give)} 선수${give.length > 1 ? '들' : ''}을 데려오고 싶습니다. 대신 ${get.map(p => `${p.name}(${p.age}세, OVR ${p.ovr})`).join(', ')}을 드리겠습니다. (${give.length}대${get.length} 트레이드)` };
     });
   }
   function offerAct(body, accept) {

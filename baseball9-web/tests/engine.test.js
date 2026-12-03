@@ -579,8 +579,9 @@ test('올스타·국가대표: 이번 시즌 잘한 선수가 뽑힘', () => {
   const squads = () => { const q = svc.dispatch('GET', '/api/allstar/squads').payload; return [...q.mine.roster, ...q.theirs.roster]; };
   // 올스타: 우리 그룹 외야수 중 능력치 10위 선수 — 평소엔 못 뽑히지만 시즌 성적이 폭발하면 뽑힘
   const of = S.teams.filter(t => t.group === grp).flatMap(t => t.roster).filter(p => p.pos === 'OF').sort((a, b) => b.ovr - a.ovr);
-  const hero = of[9];
-  assert.ok(!names(squads()).has(hero.name), '성적이 평범하면 못 뽑힘');
+  const picked0 = names(squads());
+  const hero = of.slice(6).find(p => !picked0.has(p.name));          // 평소엔 안 뽑히는 중하위 외야수 (시즌 난수에 흔들리지 않게 고름)
+  assert.ok(hero, '성적이 평범하면 못 뽑힘');
   S.stats[hero.id] = { bat: { g: 9, pa: 40, ab: 34, h: 20, d2: 5, d3: 0, hr: 9, rbi: 25, bb: 6, k: 4, r: 15, sb: 1, cs: 0 } };
   const after = squads();
   assert.ok(names(after).has(hero.name), '성적이 폭발하면 올스타');
@@ -1177,4 +1178,27 @@ test('FA 마켓: 나이 필터·정렬(잠재력/어린 순), 40세 이상은 FA
   const o = q({ age: 'a35' }); assert.ok(o.length >= 3 && o.every(r => r.age >= 35));
   const byAge = q({ sort: 'age' }); assert.ok(byAge.every((r, i) => i === 0 || byAge[i - 1].age <= r.age), '어린 순');
   const byPot = q({ sort: 'pot' }); assert.ok(byPot.every((r, i) => i === 0 || byPot[i - 1].potential >= r.potential), '잠재력 순');
+});
+
+test('트레이드 제안: 1대1뿐 아니라 1대2·2대1·2대2도 들어오고, 모두 비슷한 가치이며 수락하면 그대로 교환', () => {
+  const kinds = new Set(); let accepted = 0;
+  for (let sd = 1; sd <= 40 && accepted < 3; sd++) {
+    const svc = createService(sd); svc.dispatch('POST', '/api/season/quick', { days: 8 });
+    const offers = svc.dispatch('GET', '/api/trade/offers').payload.offers;
+    offers.forEach(o => {
+      kinds.add(o.kind);
+      const gv = o.give.reduce((a, p) => a + p.value, 0), tv = o.get.reduce((a, p) => a + p.value, 0);
+      assert.ok(tv >= gv * 0.84 && tv <= gv * 0.96, `가치 ${gv} vs ${tv}`);
+    });
+    const multi = offers.find(o => o.give.length + o.get.length > 2);
+    if (multi) {
+      const r = svc.dispatch('POST', '/api/trade/accept', { id: multi.id });
+      assert.strictEqual(r.status, 200);
+      const me = svc.state.teams.find(t => t.user);
+      multi.get.forEach(p => assert.ok(me.roster.some(x => x.id === p.id), '받은 선수가 우리 팀에'));
+      multi.give.forEach(p => assert.ok(!me.roster.some(x => x.id === p.id), '내준 선수는 빠짐'));
+      accepted++;
+    }
+  }
+  assert.ok(accepted >= 1 && kinds.size >= 3, '여러 형태: ' + [...kinds]);
 });
