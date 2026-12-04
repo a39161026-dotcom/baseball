@@ -2,6 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs'), path = require('path');
 const COUNTRY_BY_ID = (() => { const m = new Map(); new Function('m', fs.readFileSync(path.join(__dirname, '..', 'src', 'players.js'), 'utf8').replace('const PLAYERS', 'var PLAYERS') + ';PLAYERS.forEach(r => m.set(r[0], r[12]));')(m); return m; })();
+const MOST_BY_ID = (() => { const m = new Map(); new Function('m', fs.readFileSync(path.join(__dirname, '..', 'src', 'players.js'), 'utf8').replace('const PLAYERS', 'var PLAYERS') + ';PLAYERS.forEach(r => m.set(r[0], r[8]));')(m); return m; })();
+const DB_MOST = id => MOST_BY_ID.get(String(id).split('@')[0]);
 const DB_BY = id => ({ country: COUNTRY_BY_ID.get(String(id).split('@')[0]) });
 const { createService: rawCreateService, GameEngine, GameState, Player, MODE, positionalLineup } = require('./load');
 // 포스트시즌은 시즌 종료 뒤 별도 단계라, 기존 테스트가 '시즌 종료 = 우승·정산·드래프트 완료'를 가정하므로 자동으로 마무리해 줌 (포스트시즌 전용 테스트는 svc.keepPost = true)
@@ -1257,11 +1259,12 @@ test('새출발 모드: 역대 선수 전원이 20세 신인으로 시작(능력
   const svc = createService(5);
   const pv = svc.dispatch('POST', '/api/teams', { league: 'KBO', mode: 'rookie' }).payload.teams;
   assert.strictEqual(pv.length, 10);
-  const st = pv.map(t => t.strength); assert.ok(Math.max(...st) - Math.min(...st) <= 4, '팀 전력 균형: ' + st);
+  const st = pv.map(t => t.strength); assert.ok(Math.max(...st) - Math.min(...st) <= 12, '팀 전력 차이가 너무 큼: ' + st);
   svc.dispatch('POST', '/api/season/new', { league: 'KBO', mode: 'rookie', team: 'KIA타이거즈', length: 18, difficulty: 'normal' });
   const S = svc.state;
   S.teams.forEach(t => { assert.ok(t.roster.length >= 20); t.roster.forEach(p => { assert.strictEqual(p.age, 20, `${t.name} ${p.name} ${p.age}세`); assert.ok(p.ovr <= p.potential); }); });
   assert.ok(S.teams.some(t => t.roster.some(p => p.potential - p.ovr >= 20)), '유망주 잠재력');
+  S.teams.forEach(t => { const own = t.roster.filter(p => DB_MOST(p.id) === t.name).length; assert.ok(own >= 12, `${t.name} 자기 구단 출신 ${own}명`); });
   S.teams.forEach(t => t.roster.forEach(p => assert.strictEqual(p.country, 'KOR', `새출발 KBO 로스터에 외국인: ${t.name} ${p.name} ${p.country}`)));          // 외국인은 FA 마켓으로만
   const keys = new Set(); S.teams.forEach(t => t.roster.forEach(p => { const k = p.person || p.id; assert.ok(!keys.has(k)); keys.add(k); }));
   // FA 마켓도 20세 신인, 영입하면 그대로

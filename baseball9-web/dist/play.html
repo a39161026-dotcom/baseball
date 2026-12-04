@@ -34308,14 +34308,14 @@ function createService(seed) {
     return p;
   }
   const asRookie = p => S && S.mode === 'rookie' && !p.rookie ? rookieClone(p, null, S.year || rookieYearNow()) : p;
-  function rookieDefs(lg) {
-    const names = LEAGUES[lg].teams, per = 90, year = rookieYearNow(), seen = new Set();
-    const pool = DB.filter(p => p.league === lg && !isForeignFor(p, lg) && !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name) && Math.max(p.ovr, p.potential || 0) >= 62 && (seen.has(bpk(p)) ? false : (seen.add(bpk(p)), true)))
-      .map(p => [hash01(p.id, rookieSalt), p]).sort((a, b) => a[0] - b[0]).slice(0, names.length * per).map(x => x[1])
-      .sort((a, b) => Math.max(b.ovr, b.potential || 0) - Math.max(a.ovr, a.potential || 0));
-    const deal = names.map(() => []);                                                      // 뱀 순서로 나눠 전력 균형
-    pool.forEach((p, i) => { const r = Math.floor(i / names.length), k = i % names.length; deal[r % 2 ? names.length - 1 - k : k].push(p); });
-    return names.map((t, i) => ({ name: t.name, group: t.group, league: lg, cands: deal[i].map(p => rookieClone(p, t.name, year)) }));
+  function rookieDefs(lg) {                       // 선수들은 자기 구단(역대 가장 오래 뛴 구단) 소속의 20세 신인으로 입단. 선수가 모자란 구단은 남은 선수로 채움
+    const names = LEAGUES[lg].teams, year = rookieYearNow(), seen = new Set(), per = 60;
+    const persons = DB.filter(p => p.league === lg && !isForeignFor(p, lg) && !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name) && Math.max(p.ovr, p.potential || 0) >= 60 && (seen.has(bpk(p)) ? false : (seen.add(bpk(p)), true)));
+    const mine = names.map(t => persons.filter(p => p.most === t.name).sort((a, b) => Math.max(b.ovr, b.potential || 0) - Math.max(a.ovr, a.potential || 0)).slice(0, 90));
+    const taken = new Set(mine.flat().map(p => p.id));
+    const rest = persons.filter(p => !taken.has(p.id)).map(p => [hash01(p.id, rookieSalt), p]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    names.forEach((t, i) => { while (mine[i].length < per && rest.length) mine[i].push(rest.shift()); });
+    return names.map((t, i) => ({ name: t.name, group: t.group, league: lg, cands: mine[i].map(p => rookieClone(p, t.name, year)) }));
   }
   function leagueDefs(league, mode, year) {
     const fromLeague = lg => mode === 'rookie' ? rookieDefs(lg) : mode === 'year' ? yearTeams(lg, validYear(year)) : LEAGUES[lg].teams.map(t => {
