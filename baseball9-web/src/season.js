@@ -74,8 +74,30 @@ function createService(seed) {
   }
   const validYear = y => Math.max(1982, Math.min(LEAGUES.KBO.last, Math.round(Number(y)) || LEAGUES.KBO.last));
 
+  // ── 새출발 모드('rookie'): 역대 실제 선수 전원이 20세 신인으로 처음 입단. 능력치는 신인 수준, 잠재력은 그 선수의 통산 최고치 ──
+  let rookieSalt = 1;
+  const rookieYearNow = () => LEAGUES.KBO.last + 1;
+  const hash01 = (id, salt) => { let h = salt >>> 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; h = ((h ^ (h >>> 15)) * 2246822519) >>> 0; return (h ^ (h >>> 13)) / 4294967296; };
+  function rookieClone(base, teamName, year) {
+    const p = clonePlayer(base), peak = Math.max(base.ovr, base.potential || 0), noise = Math.round((hash01(base.id, 77) - 0.5) * 8);
+    const now = clamp(Math.round(40 + (peak - 40) * 0.55) + noise, 38, peak);
+    Object.assign(p, { ovr: now, potential: peak, age: 20, birthYear: year - 20, rookie: true, rookieYear: year - 1, first: LEAGUES[base.league].last, last: LEAGUES[base.league].last, era: year, team: teamName || base.team,
+      name: base.name.replace(/\(\d+\)$/, '') });
+    if (base.sub) p.sub = base.sub.map(v => clamp(Math.round(v - (peak - now)), 25, 99));
+    return p;
+  }
+  const asRookie = p => S && S.mode === 'rookie' && !p.rookie ? rookieClone(p, null, S.year || rookieYearNow()) : p;
+  function rookieDefs(lg) {
+    const names = LEAGUES[lg].teams, per = 90, year = rookieYearNow(), seen = new Set();
+    const pool = DB.filter(p => p.league === lg && !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name) && Math.max(p.ovr, p.potential || 0) >= 62 && (seen.has(bpk(p)) ? false : (seen.add(bpk(p)), true)))
+      .map(p => [hash01(p.id, rookieSalt), p]).sort((a, b) => a[0] - b[0]).slice(0, names.length * per).map(x => x[1])
+      .sort((a, b) => Math.max(b.ovr, b.potential || 0) - Math.max(a.ovr, a.potential || 0));
+    const deal = names.map(() => []);                                                      // 뱀 순서로 나눠 전력 균형
+    pool.forEach((p, i) => { const r = Math.floor(i / names.length), k = i % names.length; deal[r % 2 ? names.length - 1 - k : k].push(p); });
+    return names.map((t, i) => ({ name: t.name, group: t.group, league: lg, cands: deal[i].map(p => rookieClone(p, t.name, year)) }));
+  }
   function leagueDefs(league, mode, year) {
-    const fromLeague = lg => mode === 'year' ? yearTeams(lg, validYear(year)) : LEAGUES[lg].teams.map(t => {
+    const fromLeague = lg => mode === 'rookie' ? rookieDefs(lg) : mode === 'year' ? yearTeams(lg, validYear(year)) : LEAGUES[lg].teams.map(t => {
       const cands = DB.filter(p => p.league === lg &&
         (mode === 'legend' ? p.most === t.name : (p.team === t.name && p.last >= LEAGUES[lg].last)));
       return { name: t.name, group: t.group, league: lg, cands };
@@ -135,6 +157,7 @@ function createService(seed) {
       DB.length = 0; DB.push(...fresh);
       DB_BY_ID.clear(); fresh.forEach(p => DB_BY_ID.set(p.id, p));
       teams = buildLeagueTeams(league, mode, team, year);
+      if (mode === 'rookie') rookieSalt = 1 + rng.randrange(2 ** 30);          // 다음 새 게임은 다른 신인 구성
       teams.forEach(t => { t.w = 0; t.l = 0; t.rs = 0; t.ra = 0; t.streak = ''; });
     }
     const players = {};
@@ -1290,8 +1313,13 @@ function createService(seed) {
     [true, false].forEach(pit => {
       let n = need(pit);
       if (n <= 0) return;
-      const pool = DB.filter(p => p.isPitcher === pit && !owned.has(bpk(p)) && !owned.has(p.id) && p.last >= LEAGUES[p.league].last - 1 && p.birthYear).sort((a, b) => b.ovr - a.ovr);
-      for (const p of pool) { if (n <= 0) break; if (p.league !== t.league || foreignBlocked(t, p)) continue; owned.add(bpk(p)); initAge(p); p.age++; t.roster.push(p); S.players[p.id] = p; n--; }       // 이미 한 살 먹은 다른 선수들과 맞춤
+      const pool = DB.filter(p => p.isPitcher === pit && !owned.has(bpk(p)) && !owned.has(p.id) && (S.mode === 'rookie' ? !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name) && Math.max(p.ovr, p.potential || 0) >= 55 : p.last >= LEAGUES[p.league].last - 1 && p.birthYear)).sort((a, b) => b.ovr - a.ovr);
+      for (let p of pool) {
+        if (n <= 0) break; if (p.league !== t.league || foreignBlocked(t, p)) continue;
+        owned.add(bpk(p));
+        if (S.mode === 'rookie') { p = asRookie(p); t.roster.push(p); S.players[p.id] = p; n--; continue; }          // 새출발 모드: 보충 선수도 20세 신인
+        initAge(p); p.age++; t.roster.push(p); S.players[p.id] = p; n--;
+      }       // 이미 한 살 먹은 다른 선수들과 맞춤
     });
   }
   function retireSeason() {
@@ -1500,7 +1528,7 @@ function createService(seed) {
       p.age++;
       if (p.renewed) delete p.renewed; else p.contract = Math.max(1, (p.contract || 1) - 1);          // 계약 기간 1년 소진 (이번 비시즌에 재계약한 선수는 새 계약 그대로)
       const before = p.ovr;
-      if (p.age <= 26 && p.ovr < p.potential) p.ovr = Math.min(p.potential, p.ovr + 1 + rng.randrange(3));
+      if (p.age <= 26 && p.ovr < p.potential) p.ovr = Math.min(p.potential, p.ovr + Math.max(1, Math.round((p.potential - p.ovr) / Math.max(1, 27 - p.age))) + rng.randrange(2));      // 27세까지 잠재력에 닿도록 성장
       else if (p.age >= 32) p.ovr = Math.max(40, p.ovr - (1 + rng.randrange(2) + Math.floor((p.age - 32) / 3)));
       else if (p.age >= 30 && rng.random() < 0.3) p.ovr = Math.max(40, p.ovr - 1);
       p.potential = Math.max(p.potential, p.ovr);
@@ -1831,12 +1859,12 @@ function createService(seed) {
     const q = String(body.q || '').trim().toLowerCase();
     const league = body.league || '';
     const pos = body.pos || '';
-    const all = !!body.all, ageSel = String(body.age || ''), sortBy = ['pot', 'age', 'ageDesc'].includes(body.sort) ? body.sort : 'ovr';
+    const rk = S.mode === 'rookie', all = !!body.all, ageSel = String(body.age || ''), sortBy = ['pot', 'age', 'ageDesc'].includes(body.sort) ? body.sort : 'ovr';
     const ageOk = p => { const a = ageFor(p); return !ageSel || (ageSel === 'u24' ? a <= 24 : ageSel === 'a25' ? a >= 25 && a <= 29 : ageSel === 'a30' ? a >= 30 && a <= 34 : a >= 35); };
     const recent = p => p.last >= (S.mode === 'year' ? S.year - 3 : LEAGUES[p.league].last - 2);
     const match = p => {
       if (league && p.league !== league) return false;
-      if (!ageOk(p) || ageFor(p) >= 40) return false;          // 40세 이상은 한 번 쓰고 은퇴하므로 FA·스카우트·역대 선수 어디에도 안 나옴
+      if (!rk && (!ageOk(p) || ageFor(p) >= 40)) return false;          // 40세 이상은 한 번 쓰고 은퇴하므로 FA·스카우트·역대 선수 어디에도 안 나옴
       if (pos === 'P' ? !p.isPitcher : pos === 'H' ? p.isPitcher : pos && p.pos !== pos) return false;
       if (q && !p.name.toLowerCase().includes(q) && !(p.en || (DB_BY_ID.get(String(p.id).split('@')[0]) || {}).en || '').toLowerCase().includes(q)) return false;
       return true;
@@ -1846,13 +1874,15 @@ function createService(seed) {
     for (const base of DB) {
       const p = S.players[base.id] || base;      // 팀에 있는 선수는 현재(훈련 반영) 상태로
       if (!match(p)) continue;
-      if (!all && (ownerOfP(p) || !recent(p))) continue;          // FA 마켓: 소속 없는 현역만
+      if (!all && (ownerOfP(p) || (!rk && !recent(p)))) continue;
+      if (rk && (ownerOfP(p) || /@/.test(String(p.id)) || /\(\d+\)$/.test(p.name))) continue;          // 새출발 모드: 소속 없는 모든 선수가 20세 신인으로 나옴          // FA 마켓: 소속 없는 현역만
       res.push(p);
     }
     res.sort(sortBy === 'pot' ? (a, b) => b.potential - a.potential || b.ovr - a.ovr : sortBy === 'age' ? (a, b) => ageFor(a) - ageFor(b) || b.ovr - a.ovr : sortBy === 'ageDesc' ? (a, b) => ageFor(b) - ageFor(a) || b.ovr - a.ovr : (a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
     const seenPerson = new Set(foundList.map(bpk)), uniq = [];
     res.forEach(p => { const k = bpk(p); if (!seenPerson.has(k)) { seenPerson.add(k); uniq.push(p); } });          // 리그를 오간 같은 사람은 한 줄(능력치 높은 쪽)로
     res.length = 0; res.push(...uniq);
+    if (rk) { const top = res.slice(0, 300).map(p => asRookie(p)); top.sort(sortBy === 'pot' ? (a, b) => b.potential - a.potential || b.ovr - a.ovr : (a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name)); res.length = 0; res.push(...top); }
     const total = res.length + foundList.length;
     const row = (p, scouted) => { const ask = p.salary && ownerOf(p.id) ? p.salary : salaryFor(p); return {
       id: p.id, name: p.name, pos: p.pos, league: p.league, country: p.country, foreign: isForeignFor(p, myTeam().league), ovr: p.ovr, potential: p.potential, age: ageFor(p), level: levelOf(p),
@@ -1867,7 +1897,8 @@ function createService(seed) {
   }
   function sign(body) {
     const found = (S.found || []).find(f => (f.year ? `${f.baseId}@${f.year}` : f.baseId) === body.id);
-    const base = found ? (found.year ? seasonVersion(DB_BY_ID.get(found.baseId), found.year, found.ovr, found.team) : DB_BY_ID.get(found.baseId)) : DB_BY_ID.get(body.id);
+    let base = found ? (found.year ? seasonVersion(DB_BY_ID.get(found.baseId), found.year, found.ovr, found.team) : DB_BY_ID.get(found.baseId)) : DB_BY_ID.get(body.id);
+    if (base) base = asRookie(base);
     if (!base) return [404, { error: '선수를 찾을 수 없습니다.' }];
     const owner = ownerOf(base.id);
     if (owner === myTeam().name) return [409, { error: `${base.name} 선수는 이미 우리 팀입니다.` }];
@@ -1951,13 +1982,13 @@ function createService(seed) {
     if (key === 'GET api/season') res = [200, seasonView()];
     else if (key === 'POST api/teams') {
       const lg = LEAGUE_KEYS.includes(body.league) ? body.league : 'KBO';
-      res = [200, { league: lg, teams: teamPreview(lg, ['legend', 'year'].includes(body.mode) ? body.mode : 'current', body.year) }];
+      res = [200, { league: lg, teams: teamPreview(lg, ['legend', 'year', 'rookie'].includes(body.mode) ? body.mode : 'current', body.year) }];
     }
     else if (key === 'POST api/season/new' && body.keep && S.bankrupt) res = [409, { error: '구단이 파산했습니다. 새 게임으로 다시 시작하세요.' }];
     else if (key === 'POST api/season/new') {
       newSeason({ length: Number(body.length || 36), team: body.team || null,
         difficulty: DIFFICULTY[body.difficulty] ? body.difficulty : 'NORMAL', keep: !!body.keep,
-        mode: ['legend', 'year'].includes(body.mode) ? body.mode : 'current', year: body.year, league: LEAGUE_KEYS.includes(body.league) ? body.league : 'KBO' });
+        mode: ['legend', 'year', 'rookie'].includes(body.mode) ? body.mode : 'current', year: body.year, league: LEAGUE_KEYS.includes(body.league) ? body.league : 'KBO' });
       res = [200, seasonView()];
     } else if (key === 'POST api/season/quick') res = quick(clamp(Number(body.days || 1), 1, 200));
     else if (key === 'GET api/stats') res = [200, statsView()];

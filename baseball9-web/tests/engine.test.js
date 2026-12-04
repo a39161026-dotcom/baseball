@@ -1255,3 +1255,28 @@ test('모든 선수는 20세부터: 어떤 로스터·FA·스카우트·드래�
   const found = (svc.dispatch('POST', '/api/scouts/hire', { kind: 'special' }), svc.dispatch('POST', '/api/scout/search', { limit: 20 }).payload.results);
   found.forEach(r => assert.ok(r.age >= 20));
 });
+
+test('새출발 모드: 역대 선수 전원이 20세 신인으로 시작(능력치는 신인 수준·잠재력은 통산 최고치), 팀 전력 균형, 영입·시즌·드래프트 진행', () => {
+  const svc = createService(5);
+  const pv = svc.dispatch('POST', '/api/teams', { league: 'KBO', mode: 'rookie' }).payload.teams;
+  assert.strictEqual(pv.length, 10);
+  const st = pv.map(t => t.strength); assert.ok(Math.max(...st) - Math.min(...st) <= 4, '팀 전력 균형: ' + st);
+  svc.dispatch('POST', '/api/season/new', { league: 'KBO', mode: 'rookie', team: 'KIA타이거즈', length: 18, difficulty: 'normal' });
+  const S = svc.state;
+  S.teams.forEach(t => { assert.ok(t.roster.length >= 20); t.roster.forEach(p => { assert.strictEqual(p.age, 20, `${t.name} ${p.name} ${p.age}세`); assert.ok(p.ovr <= p.potential); }); });
+  assert.ok(S.teams.some(t => t.roster.some(p => p.potential - p.ovr >= 20)), '유망주 잠재력');
+  const keys = new Set(); S.teams.forEach(t => t.roster.forEach(p => { const k = p.person || p.id; assert.ok(!keys.has(k)); keys.add(k); }));
+  // FA 마켓도 20세 신인, 영입하면 그대로
+  S.funds = 10 ** 7; S.teams[0].roster = S.teams[0].roster.filter(p => p.country === 'KOR');
+  const fa = svc.dispatch('POST', '/api/scout/search', { limit: 60, league: 'KBO' }).payload.results.find(r => r.country === 'KOR' && !r.owner);
+  assert.ok(fa && fa.age === 20 && fa.ovr < fa.potential, 'FA 도 신인: ' + JSON.stringify(fa && [fa.name, fa.age, fa.ovr, fa.potential]));
+  const g = svc.dispatch('POST', '/api/scout/sign', { id: fa.id }); assert.strictEqual(g.status, 200); assert.strictEqual(g.payload.player.age, 20);
+  // 시즌 → 드래프트 → 다음 시즌: 성장해서 능력치가 오름
+  const avg = () => S.teams.flatMap(t => t.roster).reduce((a, p, i, l) => a + p.ovr / l.length, 0);
+  const a0 = avg();
+  svc.dispatch('POST', '/api/season/quick', { days: 9 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 9 });
+  svc.dispatch('POST', '/api/post/quick', { mode: 'all' }); svc.dispatch('POST', '/api/draft/auto', {});
+  svc.dispatch('POST', '/api/season/new', { keep: true, length: 18, difficulty: 'normal' });
+  assert.ok(avg() > a0 + 1.5, `성장: ${a0.toFixed(1)} → ${avg().toFixed(1)}`);
+  assert.ok(svc.state.teams.flatMap(t => t.roster).every(p => p.age >= 20 && p.age <= 22), '한 시즌 뒤 21세');
+});
