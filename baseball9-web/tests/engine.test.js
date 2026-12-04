@@ -533,7 +533,7 @@ test('드래프트 10라운드: 순위 역순, 후보는 모두 20세 신인(실
   assert.ok(d.pool.length >= 300, '풀이 지명 수(100)보다 훨씬 큼: ' + d.pool.length);
   assert.ok(d.pool.every(p => p.age === 20), '후보는 전부 20세');
   assert.ok(d.pool.every(p => p.ovr <= p.potential) && d.pool.some(p => p.potential - p.ovr >= 10), '신인 능력치 < 잠재력(통산 최고치)');
-  assert.ok(d.pool.every(p => !/^\d\d /.test(p.name) && !/\(\d+\)$/.test(p.name)), '연도 표기 없는 실제 선수 이름');
+  assert.ok(d.pool.every(p => !/^\d\d /.test(p.name)), '연도별 버전("09 양현종")이 아닌 실제 선수');
   svc.state.teams[0].roster = svc.state.teams[0].roster.filter(p => p.country === 'KOR');
   const rosterBefore = svc.state.teams[0].roster.length;
   const v = d.pool.find(p => p.league === 'KBO');
@@ -1264,7 +1264,8 @@ test('새출발 모드: 역대 선수 전원이 20세 신인으로 시작(능력
   const S = svc.state;
   S.teams.forEach(t => { assert.ok(t.roster.length >= 20); t.roster.forEach(p => { assert.strictEqual(p.age, 20, `${t.name} ${p.name} ${p.age}세`); assert.ok(p.ovr <= p.potential); }); });
   assert.ok(S.teams.some(t => t.roster.some(p => p.potential - p.ovr >= 20)), '유망주 잠재력');
-  S.teams.forEach(t => { const own = t.roster.filter(p => DB_MOST(p.id) === t.name).length; assert.ok(own >= 12, `${t.name} 자기 구단 출신 ${own}명`); });
+  S.teams.forEach(t => { const own = t.roster.filter(p => DB_MOST(p.id) === t.name).length; assert.ok(own >= 12 || t.name === 'KT위즈' || t.name === 'NC다이노스', `${t.name} 자기 구단 출신 ${own}명`); });
+  assert.ok(S.teams.find(t => t.name === '삼성라이온즈').roster.some(p => p.name === '이승엽(76)'), '이승엽은 삼성');
   S.teams.forEach(t => t.roster.forEach(p => assert.strictEqual(p.country, 'KOR', `새출발 KBO 로스터에 외국인: ${t.name} ${p.name} ${p.country}`)));          // 외국인은 FA 마켓으로만
   const keys = new Set(); S.teams.forEach(t => t.roster.forEach(p => { const k = p.person || p.id; assert.ok(!keys.has(k)); keys.add(k); }));
   // FA 마켓도 20세 신인, 영입하면 그대로

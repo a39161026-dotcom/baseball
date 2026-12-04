@@ -82,16 +82,18 @@ function createService(seed) {
     const p = clonePlayer(base), peak = Math.max(base.ovr, base.potential || 0), noise = Math.round((hash01(base.id, 77) - 0.5) * 8);
     const now = clamp(Math.round(40 + (peak - 40) * 0.55) + noise, 38, peak);
     Object.assign(p, { ovr: now, potential: peak, age: 20, birthYear: year - 20, rookie: true, rookieYear: year - 1, first: LEAGUES[base.league].last, last: LEAGUES[base.league].last, era: year, team: teamName || base.team,
-      name: base.name.replace(/\(\d+\)$/, '') });
+      name: base.name });
     if (base.sub) p.sub = base.sub.map(v => clamp(Math.round(v - (peak - now)), 25, 99));
     return p;
   }
   const asRookie = p => S && S.mode === 'rookie' && !p.rookie ? rookieClone(p, null, S.year || rookieYearNow()) : p;
   function rookieDefs(lg) {                       // 선수들은 자기 구단(역대 가장 오래 뛴 구단) 소속의 20세 신인으로 입단. 선수가 모자란 구단은 남은 선수로 채움
     const names = LEAGUES[lg].teams, year = rookieYearNow(), seen = new Set(), per = 60;
-    const persons = DB.filter(p => p.league === lg && !isForeignFor(p, lg) && !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name) && Math.max(p.ovr, p.potential || 0) >= 60 && (seen.has(bpk(p)) ? false : (seen.add(bpk(p)), true)));
-    const mine = names.map(t => persons.filter(p => p.most === t.name).sort((a, b) => Math.max(b.ovr, b.potential || 0) - Math.max(a.ovr, a.potential || 0)).slice(0, 90));
-    const taken = new Set(mine.flat().map(p => p.id));
+    const persons = DB.filter(p => p.league === lg && !isForeignFor(p, lg) && !/@/.test(String(p.id)) && Math.max(p.ovr, p.potential || 0) >= 60 && (seen.has(bpk(p)) ? false : (seen.add(bpk(p)), true)));
+    const rank = (a, b) => Math.max(b.ovr, b.potential || 0) - Math.max(a.ovr, a.potential || 0), taken = new Set();
+    const mine = names.map(t => persons.filter(p => p.most === t.name).sort(rank).slice(0, 90));              // 1순위: 역대 가장 오래 뛴 구단
+    mine.forEach(l => l.forEach(p => taken.add(p.id)));
+    names.forEach((t, i) => persons.filter(p => !taken.has(p.id) && p.team === t.name).sort(rank).slice(0, 90 - mine[i].length).forEach(p => { taken.add(p.id); mine[i].push(p); }));      // 2순위: 마지막 소속 구단 (신생 구단 등)
     const rest = persons.filter(p => !taken.has(p.id)).map(p => [hash01(p.id, rookieSalt), p]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
     names.forEach((t, i) => { while (mine[i].length < per && rest.length) mine[i].push(rest.shift()); });
     return names.map((t, i) => ({ name: t.name, group: t.group, league: lg, cands: mine[i].map(p => rookieClone(p, t.name, year)) }));
@@ -1315,7 +1317,7 @@ function createService(seed) {
     [true, false].forEach(pit => {
       let n = need(pit);
       if (n <= 0) return;
-      const pool = DB.filter(p => p.isPitcher === pit && !owned.has(bpk(p)) && !owned.has(p.id) && (S.mode === 'rookie' ? !isForeignFor(p, t.league) && !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name) && Math.max(p.ovr, p.potential || 0) >= 55 : p.last >= LEAGUES[p.league].last - 1 && p.birthYear)).sort((a, b) => b.ovr - a.ovr);
+      const pool = DB.filter(p => p.isPitcher === pit && !owned.has(bpk(p)) && !owned.has(p.id) && (S.mode === 'rookie' ? !isForeignFor(p, t.league) && !/@/.test(String(p.id)) && Math.max(p.ovr, p.potential || 0) >= 55 : p.last >= LEAGUES[p.league].last - 1 && p.birthYear)).sort((a, b) => b.ovr - a.ovr);
       for (let p of pool) {
         if (n <= 0) break; if (p.league !== t.league || foreignBlocked(t, p)) continue;
         owned.add(bpk(p));
@@ -1711,13 +1713,13 @@ function createService(seed) {
     // 모든 드래프트 후보는 '20세 신인'으로 처음 입단하는 것으로 봄: 실제 선수(전 시대·3개 리그)의 통산 최고 능력치가 잠재력, 지금 능력치는 그보다 낮은 신인 수준
     const gone = new Set((S.retired || []).map(r => r.id));
     ['KBO', 'NPB', 'MLB'].forEach(lg => {
-      const pool = shuffle(DB.filter(p => p.league === lg && !owned.has(bpk(p)) && !gone.has(p.id) && !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name)));
+      const pool = shuffle(DB.filter(p => p.league === lg && !owned.has(bpk(p)) && !gone.has(p.id) && !/@/.test(String(p.id))));
       bands(pool, DRAFT_SIZE[lg], p => p.ovr, p => {
         if (seenBase.has(bpk(p))) return false;              // 리그를 오간 같은 사람은 한 번만
         seenBase.add(bpk(p));
         let h = 0; for (const c of String(p.id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
         const peak = Math.max(p.ovr, p.potential || 0), now = clamp(Math.round(40 + (peak - 40) * 0.55 + (h % 7) - 3), 38, peak);
-        rows.push([p.id, p.name.replace(/\(\d+\)$/, ''), p.pos, lg, 20, now, peak, `${p.first}~${p.last} ${p.most || p.team || ''}`.trim(), p.id, 0, 'R', p.en || '']);
+        rows.push([p.id, p.name, p.pos, lg, 20, now, peak, `${p.first}~${p.last} ${p.most || p.team || ''}`.trim(), p.id, 0, 'R', p.en || '']);
         return true;
       });
     });
@@ -1877,7 +1879,7 @@ function createService(seed) {
       const p = S.players[base.id] || base;      // 팀에 있는 선수는 현재(훈련 반영) 상태로
       if (!match(p)) continue;
       if (!all && (ownerOfP(p) || (!rk && !recent(p)))) continue;
-      if (rk && (ownerOfP(p) || /@/.test(String(p.id)) || /\(\d+\)$/.test(p.name))) continue;          // 새출발 모드: 소속 없는 모든 선수가 20세 신인으로 나옴          // FA 마켓: 소속 없는 현역만
+      if (rk && (ownerOfP(p) || /@/.test(String(p.id)) )) continue;          // 새출발 모드: 소속 없는 모든 선수가 20세 신인으로 나옴          // FA 마켓: 소속 없는 현역만
       res.push(p);
     }
     res.sort(sortBy === 'pot' ? (a, b) => b.potential - a.potential || b.ovr - a.ovr : sortBy === 'age' ? (a, b) => ageFor(a) - ageFor(b) || b.ovr - a.ovr : sortBy === 'ageDesc' ? (a, b) => ageFor(b) - ageFor(a) || b.ovr - a.ovr : (a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
