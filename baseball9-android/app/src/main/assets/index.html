@@ -35496,9 +35496,11 @@ function createService(seed) {
   // ── 외국인 선수 제한: KBO·NPB 구단은 외국인(자국 국적이 아닌 선수) 최대 4명 (MLB 는 제한 없음). 영입·드래프트·트레이드로 4명을 넘길 수 없음 ──
   const FOREIGN_MAX = 4;
   const homeCountry = lg => ({ KBO: 'KOR', NPB: 'JPN' }[lg] || null);
-  const isForeignFor = (p, lg) => { const h = homeCountry(lg); if (!h) return false; const c = p.country; return c ? c !== h : (lg === 'KBO' && p.league === 'KBO'); };
+  const isForeignFor = (p, lg) => { const h = homeCountry(lg); if (!h) return false; const c = p.country; return lg === 'KBO' ? c !== 'KOR' : (c ? c !== h : p.league !== lg); };      // 한국: 국적이 한국이어야 국내 선수 / 일본: 국적 정보가 없으면 NPB 출신만 국내로 봄
   const foreignCount = t => t.roster.filter(p => isForeignFor(p, t.league)).length;
   const foreignBlocked = (t, p) => isForeignFor(p, t.league) && foreignCount(t) >= FOREIGN_MAX;
+  const foreignDraftBlocked = (t, p) => isForeignFor(p, t.league);          // 드래프트는 국내 선수만 — 외국인은 FA 마켓으로 영입
+  const FOREIGN_DRAFT_MSG = '외국인 선수는 드래프트로 뽑을 수 없습니다. FA 마켓에서 영입하세요 (구단당 최대 4명).';
   const FOREIGN_MSG = t => `외국인 선수는 한 구단에 최대 ${FOREIGN_MAX}명입니다 (현재 ${foreignCount(t)}명). 외국인 선수를 방출하거나 트레이드한 뒤에 영입하세요.`;
   const jerseyNo = (p, taken) => { let h = 7; for (const c of String(p.id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; let n = 1 + h % 99; while (taken.has(n)) n = n % 99 + 1; return n; };
   function hallCheck(t, p, years) {
@@ -35909,7 +35911,7 @@ function createService(seed) {
   // 풀: ① 연도별 선수 — 같은 선수의 시즌마다 따로 한 명씩 ('09 양현종', '17 양현종': 그 해 나이·능력치)
   //     ② 기본 선수(마지막 시즌 기준) 중 어느 구단에도 속하지 않은 선수. 모두 KBO·NPB·MLB 역대 실존 선수를 무작위로 뽑음
   const DRAFT_ROUNDS = 10;
-  const DRAFT_SIZE = { KBO: 320, NPB: 380, MLB: 560 };       // 리그별 드래프트 후보(20세 신인) 수
+  const DRAFT_SIZE = { KBO: 520, NPB: 560, MLB: 560 };       // 리그별 드래프트 후보(20세 신인) 수
   const DRAFT_BANDS = [[85, 99, 0.12], [70, 84, 0.33], [55, 69, 0.55]];            // [최소 OVR, 최대 OVR, 비율]
   const yy = y => String(y % 100).padStart(2, '0');
   function seasonVersion(base, year, ovr, teamName) {
@@ -35952,7 +35954,7 @@ function createService(seed) {
       open: true, done: D.pick >= total, round: Math.floor(D.pick / D.order.length) + 1, rounds: D.rounds,
       pickNo: D.pick + 1, total, myTurn: cur === 0, current: cur === null ? null : team(cur).name,
       myPicks: D.order.map((t, i) => i).filter(i => D.order[i] === 0).map(i => i + 1),
-      pool: D.pool.map(([id, name, pos, lg, age, ovr, pot, from, , , , en]) => ({ id, name, pos, league: lg, age, ovr, potential: pot, from, en }))
+      pool: D.pool.filter(r => !foreignDraftBlocked(myTeam(), DB_BY_ID.get(r[8] || r[0]) || {})).map(([id, name, pos, lg, age, ovr, pot, from, , , , en]) => ({ id, name, pos, league: lg, age, ovr, potential: pot, from, en }))
         .sort((a, b) => (b.potential * 0.7 + b.ovr * 0.3) - (a.potential * 0.7 + a.ovr * 0.3)),
       picks: D.picks.slice().reverse(), rosterSize: myTeam().roster.length, rosterMax: ROSTER_MAX,
     };
@@ -35993,7 +35995,7 @@ function createService(seed) {
     while (D.pick < total && D.order[D.pick % D.order.length] !== 0 && D.pool.length) {
       const tid = D.order[D.pick % D.order.length], lg = team(tid).league;
       const rank = rows => rows.map((r, i) => [rowValue(r), i]).sort((a, b) => b[0] - a[0])[0];
-      const T = team(tid), okRows = D.pool.map((r, i) => [r, i]).filter(([r]) => !foreignBlocked(T, DB_BY_ID.get(r[8] || r[0]) || {}));      // 외국인 4명이 찬 구단은 외국인 제외
+      const T = team(tid), okRows = D.pool.map((r, i) => [r, i]).filter(([r]) => !foreignDraftBlocked(T, DB_BY_ID.get(r[8] || r[0]) || {}));      // 드래프트는 국내 선수만
       const same = okRows.filter(([r]) => r[3] === lg);        // AI 구단은 자기 리그 선수를 우선 지명
       const best = same.length ? same[rank(same.map(x => x[0]))[1]][1] : okRows.length ? okRows[rank(okRows.map(x => x[0]))[1]][1] : rank(D.pool)[1];
       takeProspect(tid, best);
@@ -36012,11 +36014,11 @@ function createService(seed) {
       return [200, { picked: '포기', draft: draftView() }];
     }
     if (myTeam().roster.length >= ROSTER_MAX) return [409, { error: `로스터가 가득 찼습니다 (${ROSTER_MAX}명). 훈련 탭에서 선수를 방출하세요.` }];
-    const blockedRow = r => foreignBlocked(myTeam(), DB_BY_ID.get(r[8] || r[0]) || {});
+    const blockedRow = r => foreignDraftBlocked(myTeam(), DB_BY_ID.get(r[8] || r[0]) || {});
     let idx = D.pool.findIndex(r => r[0] === body.id);
     if (body.auto) { const ok = D.pool.map((r, i) => [rowValue(r), i, r]).filter(x => !blockedRow(x[2])).sort((a, b) => b[0] - a[0])[0]; idx = ok ? ok[1] : -1; }
     if (idx < 0) return [404, { error: '이미 지명됐거나 없는 선수입니다.' }];
-    if (blockedRow(D.pool[idx])) return [409, { error: FOREIGN_MSG(myTeam()) }];
+    if (blockedRow(D.pool[idx])) return [409, { error: FOREIGN_DRAFT_MSG }];
     const p = takeProspect(0, idx);
     joinMyTeam(p); p.morale = 70;
     voice(p, say(0, '지명해 주셔서 감사합니다! 꼭 1군에서 뵙겠습니다.', `${S.year + 1} 시즌, 기대에 부응하겠습니다!`), 'happy');

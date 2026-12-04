@@ -530,7 +530,7 @@ test('드래프트 10라운드: 순위 역순, 후보는 모두 20세 신인(실
   let d = svc.dispatch('GET', '/api/draft').payload;
   assert.strictEqual(d.rounds, 10);
   assert.strictEqual(d.total, 100, '10개 구단 × 10라운드');
-  assert.ok(d.pool.length >= 1000, '풀이 지명 수보다 훨씬 큼');
+  assert.ok(d.pool.length >= 300, '풀이 지명 수(100)보다 훨씬 큼: ' + d.pool.length);
   assert.ok(d.pool.every(p => p.age === 20), '후보는 전부 20세');
   assert.ok(d.pool.every(p => p.ovr <= p.potential) && d.pool.some(p => p.potential - p.ovr >= 10), '신인 능력치 < 잠재력(통산 최고치)');
   assert.ok(d.pool.every(p => !/^\d\d /.test(p.name) && !/\(\d+\)$/.test(p.name)), '연도 표기 없는 실제 선수 이름');
@@ -1210,7 +1210,7 @@ test('트레이드 제안: 1대1뿐 아니라 1대2·2대1·2대2도 들어오�
 test('외국인 선수 제한: KBO·NPB 구단은 최대 4명 — 영입·드래프트·트레이드로 4명을 넘길 수 없고, AI 구단도 4명 이하', () => {
   const svc = createService(7);
   const S = svc.state, me = S.teams[0], home = { KBO: 'KOR', NPB: 'JPN' };
-  const cnt = t => t.roster.filter(p => p.country ? p.country !== home[t.league] : t.league === 'KBO' && p.league === 'KBO').length;
+  const cnt = t => t.roster.filter(p => t.league === 'KBO' ? p.country !== 'KOR' : (p.country ? p.country !== home[t.league] : p.league !== t.league)).length;
   S.teams.filter(t => !t.user).forEach(t => assert.ok(cnt(t) <= 4, t.name + ' 외국인 ' + cnt(t)));
   // 외국인을 4명으로 맞춘 뒤 외국인 영입 시도 → 거절, 국내 선수 영입은 가능
   me.roster = me.roster.filter(p => p.country === 'KOR');
@@ -1279,4 +1279,15 @@ test('새출발 모드: 역대 선수 전원이 20세 신인으로 시작(능력
   svc.dispatch('POST', '/api/season/new', { keep: true, length: 18, difficulty: 'normal' });
   assert.ok(avg() > a0 + 1.5, `성장: ${a0.toFixed(1)} → ${avg().toFixed(1)}`);
   assert.ok(svc.state.teams.flatMap(t => t.roster).every(p => p.age >= 20 && p.age <= 22), '한 시즌 뒤 21세');
+});
+
+test('드래프트에는 외국인 선수가 없음(KBO·NPB 구단은 국내 선수만), 외국인은 FA 마켓으로', () => {
+  const svc = createService(64); svc.dispatch('POST', '/api/season/new', { league: 'KBO', length: 18 });
+  svc.dispatch('POST', '/api/season/quick', { days: 9 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 9 });
+  const d = svc.dispatch('GET', '/api/draft').payload;
+  assert.ok(d.pool.length >= 300);
+  assert.ok(d.pool.every(p => DB_BY(p.id).country === 'KOR'), '내 드래프트 후보는 국내(한국 국적) 선수만');
+  const before = new Set(svc.state.teams.flatMap(t => t.roster.map(p => p.id)));
+  svc.dispatch('POST', '/api/draft/auto', {});
+  svc.state.teams.forEach(t => t.roster.filter(p => !before.has(p.id)).forEach(p => assert.strictEqual(p.country, 'KOR', t.name + ' 드래프트 ' + p.name + ' ' + p.country)));
 });
