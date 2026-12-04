@@ -1262,6 +1262,7 @@ test('새출발 모드: 역대 선수 전원이 20세 신인으로 시작(능력
   const S = svc.state;
   S.teams.forEach(t => { assert.ok(t.roster.length >= 20); t.roster.forEach(p => { assert.strictEqual(p.age, 20, `${t.name} ${p.name} ${p.age}세`); assert.ok(p.ovr <= p.potential); }); });
   assert.ok(S.teams.some(t => t.roster.some(p => p.potential - p.ovr >= 20)), '유망주 잠재력');
+  S.teams.forEach(t => t.roster.forEach(p => assert.strictEqual(p.country, 'KOR', `새출발 KBO 로스터에 외국인: ${t.name} ${p.name} ${p.country}`)));          // 외국인은 FA 마켓으로만
   const keys = new Set(); S.teams.forEach(t => t.roster.forEach(p => { const k = p.person || p.id; assert.ok(!keys.has(k)); keys.add(k); }));
   // FA 마켓도 20세 신인, 영입하면 그대로
   S.funds = 10 ** 7; S.teams[0].roster = S.teams[0].roster.filter(p => p.country === 'KOR');

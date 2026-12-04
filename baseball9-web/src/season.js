@@ -89,7 +89,7 @@ function createService(seed) {
   const asRookie = p => S && S.mode === 'rookie' && !p.rookie ? rookieClone(p, null, S.year || rookieYearNow()) : p;
   function rookieDefs(lg) {
     const names = LEAGUES[lg].teams, per = 90, year = rookieYearNow(), seen = new Set();
-    const pool = DB.filter(p => p.league === lg && !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name) && Math.max(p.ovr, p.potential || 0) >= 62 && (seen.has(bpk(p)) ? false : (seen.add(bpk(p)), true)))
+    const pool = DB.filter(p => p.league === lg && !isForeignFor(p, lg) && !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name) && Math.max(p.ovr, p.potential || 0) >= 62 && (seen.has(bpk(p)) ? false : (seen.add(bpk(p)), true)))
       .map(p => [hash01(p.id, rookieSalt), p]).sort((a, b) => a[0] - b[0]).slice(0, names.length * per).map(x => x[1])
       .sort((a, b) => Math.max(b.ovr, b.potential || 0) - Math.max(a.ovr, a.potential || 0));
     const deal = names.map(() => []);                                                      // 뱀 순서로 나눠 전력 균형
@@ -1315,7 +1315,7 @@ function createService(seed) {
     [true, false].forEach(pit => {
       let n = need(pit);
       if (n <= 0) return;
-      const pool = DB.filter(p => p.isPitcher === pit && !owned.has(bpk(p)) && !owned.has(p.id) && (S.mode === 'rookie' ? !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name) && Math.max(p.ovr, p.potential || 0) >= 55 : p.last >= LEAGUES[p.league].last - 1 && p.birthYear)).sort((a, b) => b.ovr - a.ovr);
+      const pool = DB.filter(p => p.isPitcher === pit && !owned.has(bpk(p)) && !owned.has(p.id) && (S.mode === 'rookie' ? !isForeignFor(p, t.league) && !/@/.test(String(p.id)) && !/\(\d+\)$/.test(p.name) && Math.max(p.ovr, p.potential || 0) >= 55 : p.last >= LEAGUES[p.league].last - 1 && p.birthYear)).sort((a, b) => b.ovr - a.ovr);
       for (let p of pool) {
         if (n <= 0) break; if (p.league !== t.league || foreignBlocked(t, p)) continue;
         owned.add(bpk(p));
