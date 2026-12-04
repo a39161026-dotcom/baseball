@@ -1058,7 +1058,7 @@ test('명예의 전당·영구 결번: 은퇴한 스타는 헌액되고 우리 �
   const svc = createService(9);
   const S = svc.state, me = S.teams.find(t => t.user);
   const stars = me.roster.filter(p => !p.isPitcher).slice(0, 3);
-  stars.forEach(p => { p.age = 40; p.ovr = 90; p.potential = 92; p.first = S.year - 14; });
+  stars.forEach(p => { p.age = 40; p.ovr = 90; p.potential = 92; p.first = S.year - 14; p.myYears = 5; });
   S.teams.filter(t => !t.user)[0].roster.slice(0, 1).forEach(p => { p.age = 40; p.potential = 90; p.ovr = 70; });
   svc.dispatch('POST', '/api/season/quick', { days: 18 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 18 });
   svc.dispatch('POST', '/api/season/new', { keep: true, length: 18, difficulty: 'normal' });
@@ -1227,4 +1227,20 @@ test('외국인 선수 제한: KBO·NPB 구단은 최대 4명 — 영입·드래
   const mine = me.roster.find(p => p.country === 'KOR' && !p.isPitcher === !theirForeign.isPitcher);
   const ev = svc.dispatch('POST', '/api/trade/evaluate', { team: other.id, give: [mine.id], get: [theirForeign.id] }).payload;
   assert.strictEqual(ev.verdict, 'invalid'); assert.ok(/외국인/.test(ev.message));
+});
+
+test('영구 결번: 우리 구단에서 3시즌 이상 뛴 우리 선수만, 우리 팀 목록에만 보이고 번호 중복 없음', () => {
+  const svc = createService(9), S = svc.state, me = S.teams.find(t => t.user), other = S.teams.find(t => !t.user);
+  const [a, b] = me.roster.filter(p => !p.isPitcher).slice(0, 2), c = other.roster.filter(p => !p.isPitcher)[0];
+  [a, b, c].forEach(p => { p.age = 40; p.ovr = 92; p.potential = 94; p.first = S.year - 14; });
+  a.myYears = 6; b.myYears = 1;              // b 는 방금 영입한 선수 → 결번 대상 아님
+  svc.dispatch('POST', '/api/season/quick', { days: 18 }); svc.dispatch('POST', '/api/allstar/auto', {}); svc.dispatch('POST', '/api/season/quick', { days: 18 });
+  svc.dispatch('POST', '/api/season/new', { keep: true, length: 18, difficulty: 'normal' });
+  const h = svc.dispatch('GET', '/api/hall').payload;
+  const nums = h.numbers.map(x => x.name);
+  assert.ok(nums.includes(a.name), '3시즌 이상 뛴 우리 선수는 결번');
+  assert.ok(!nums.includes(b.name), '근속 1시즌은 결번 아님');
+  assert.ok(h.hall.some(x => x.name === b.name && !x.number), '그래도 명예의 전당에는 오름');
+  assert.ok(!nums.includes(c.name) && h.hall.some(x => x.name === c.name && !x.number), '다른 팀 선수는 결번 없이 헌액만');
+  assert.ok(h.numbers.every(x => x.mine) && new Set(h.numbers.map(x => x.number)).size === h.numbers.length, '우리 팀만, 번호 중복 없음');
 });

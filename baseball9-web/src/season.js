@@ -1259,7 +1259,7 @@ function createService(seed) {
   const jerseyNo = (p, taken) => { let h = 7; for (const c of String(p.id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; let n = 1 + h % 99; while (taken.has(n)) n = n % 99 + 1; return n; };
   function hallCheck(t, p, years) {
     const peak = Math.max(p.potential || 0, p.ovr);
-    const hof = peak >= 85, retire = t.user && (peak >= 85 || ((years || 0) >= 12 && peak >= 80));
+    const hof = peak >= 85, retire = t.user && (p.myYears || 0) >= 3 && (peak >= 85 || ((years || 0) >= 12 && peak >= 80));      // 영구 결번은 우리 구단에서 3시즌 이상 뛴 우리 선수만
     if (!hof && !retire) return;
     const H = (S.hall = S.hall || []);
     if (H.some(x => x.id === p.id)) return;
@@ -1496,7 +1496,7 @@ function createService(seed) {
   function ageAndDevelop() {
     const report = [];
     S.teams.forEach(t => t.roster.forEach(p => {
-      if (t.user) joinMyTeam(p);
+      if (t.user) { joinMyTeam(p); p.myYears = (p.myYears || 0) + 1; }          // 우리 구단에서 보낸 시즌 수(영구 결번 조건)
       p.age++;
       if (p.renewed) delete p.renewed; else p.contract = Math.max(1, (p.contract || 1) - 1);          // 계약 기간 1년 소진 (이번 비시즌에 재계약한 선수는 새 계약 그대로)
       const before = p.ovr;
@@ -1908,7 +1908,7 @@ function createService(seed) {
   // ── 저장 / 불러오기 ──
   function exportState() {
     const pl = Object.values(S.players).map(p => [p.id, p.name, p.pos, p.league, p.age, p.ovr, p.potential, p.salary, p.contract, p.team, p.era, p.fatigue, p.first || 0, p.last || 0, p.most || '',
-      p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookieYear || (p.rookie ? 1 : 0), p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null]);
+      p.morale === undefined ? null : p.morale, p.birthYear || 0, p.rookieYear || (p.rookie ? 1 : 0), p.ageSet ? 1 : 0, p.farm ? 1 : 0, Math.round(p.xp || 0), p.xpLv || 0, p.sub ? p.sub : null, p.myYears || 0]);
     const teams = S.teams.map(t => ({ id: t.id, name: t.name, user: t.user, group: t.group, league: t.league, w: t.w, l: t.l, rs: t.rs, ra: t.ra, streak: t.streak, roster: t.roster.map(p => p.id) }));
     return { version: 5, articles: S.articles || [], history: S.history || [], retired: S.retired || [], hall: S.hall || [], awards: S.awards || null, awardsHist: S.awardsHist || [], post: S.post || null, regular: S.regular || null, funds: S.funds || 0, ledger: S.ledger || [], bankrupt: !!S.bankrupt, plan: S.plan || null, talks: S.talks || [], finance: S.finance || null, scout: S.scout || { nextFree: 0 }, found: S.found || [], started: S.started !== false, league: S.league, allStar: S.allStar, intl: S.intl, voices: S.voices || [], trades: S.trades || [], draft: S.draft || null, offers: S.offers || [], offerDay: S.offerDay || 0,
       devReport: S.devReport || null, mode: S.mode, year: S.year, length: S.length, difficulty: S.difficulty, day: S.day, tp: S.tp, done: S.done, champion: S.champion,
@@ -1917,12 +1917,13 @@ function createService(seed) {
   function importState(o) {
     if (!o || ![1, 2, 3, 4, 5].includes(o.version) || o.career) return false;   // 폐지된 '커리어' 저장은 무시
     const players = {};
-    o.players.forEach(([id, name, pos, league, age, ovr, pot, sal, con, tm, era, fat, first, last, most, morale, by, rookie, ageSet, farm, xp, xpLv, sub]) => {
+    o.players.forEach(([id, name, pos, league, age, ovr, pot, sal, con, tm, era, fat, first, last, most, morale, by, rookie, ageSet, farm, xp, xpLv, sub, myYears]) => {
       const p = new Player(name, pos, league, age, ovr, pot, sal, con, tm, era);
       p.id = id; p.fatigue = fat; p.first = first || 0; p.last = last || 0; p.most = most || '';
       if (morale !== null && morale !== undefined) p.morale = morale;
       p.birthYear = by || 0; p.rookie = !!rookie; p.rookieYear = rookie > 1 ? rookie : 0; p.ageSet = !!ageSet; p.farm = !!farm; p.xp = xp || 0; p.xpLv = xpLv || 0;
       if (sub) p.sub = sub;                  // 경험치로 오른 세부 능력치
+      if (myYears !== undefined) p.myYears = myYears;
       players[id] = p;
     });
     // 동일인 키·국가는 선수 DB 에서 다시 붙임
@@ -1931,6 +1932,7 @@ function createService(seed) {
       if (b) { p.person = at < 0 ? b.person : `${b.person}@${vid.slice(at + 1)}`; p.country = b.country; p.bats = b.bats; p.throws = b.throws; p.en = b.en; p.sub = p.sub || b.sub; if (!p.birthYear) p.birthYear = b.birthYear; } else { p.person = p.id; p.sub = p.sub || null; }
     });
     const teams = o.teams.map(t => ({ group: '', league: o.league || 'KBO', ...t, roster: t.roster.map(id => players[id]).filter(Boolean) }));
+    const ut = teams.find(t => t.user); if (ut) ut.roster.forEach(p => { if (p.myYears === undefined) p.myYears = 3; });          // 이전 저장 파일: 우리 선수는 3시즌 근속으로 간주
     S = { version: 4, articles: o.articles || [], history: o.history || [], retired: o.retired || [], hall: o.hall || [], awards: o.awards || null, awardsHist: o.awardsHist || [], post: o.post || null, regular: o.regular || null, funds: o.funds || 0, ledger: o.ledger || [], bankrupt: !!o.bankrupt, plan: o.plan || null, talks: o.talks || [], finance: o.finance || null, scout: o.scout || { nextFree: 0 }, found: o.found || [], league: o.league || 'KBO', allStar: o.allStar || { day: -1, done: true, result: null }, intl: o.intl && o.intl.groups ? o.intl : null,
       voices: o.voices || [], trades: o.trades || [], draft: o.draft && o.draft.pool.every(r => DB_BY_ID.has(r[8] || r[0])) ? o.draft : null,   // 옛 가상 신인 드래프트 저장은 버림
       devReport: o.devReport || null, offers: o.offers || [], offerDay: o.offerDay || 0,
