@@ -34297,7 +34297,7 @@ function createService(seed) {
 
   // ── 새출발 모드('rookie'): 역대 실제 선수 전원이 20세 신인으로 처음 입단. 능력치는 신인 수준, 잠재력은 그 선수의 통산 최고치 ──
   let rookieSalt = 1;
-  const rookieYearNow = () => LEAGUES.KBO.last + 1;
+  const rookieYearNow = () => LEAGUES.KBO.last;
   const hash01 = (id, salt) => { let h = salt >>> 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; h = ((h ^ (h >>> 15)) * 2246822519) >>> 0; return (h ^ (h >>> 13)) / 4294967296; };
   function rookieClone(base, teamName, year) {
     const p = clonePlayer(base), peak = Math.max(base.ovr, base.potential || 0), noise = Math.round((hash01(base.id, 77) - 0.5) * 8);
@@ -34384,7 +34384,7 @@ function createService(seed) {
     const players = {};
     teams.forEach(t => t.roster.forEach(p => { players[p.id] = p; }));
     S = {
-      version: 5, started, league, mode, year: keep && S ? S.year + 1 : mode === 'year' ? validYear(year) : LEAGUES.KBO.last + 1, length, difficulty, day: 0,
+      version: 5, started, league, mode, year: keep && S ? S.year + 1 : mode === 'year' ? validYear(year) : LEAGUES.KBO.last, length, difficulty, day: 0,
       teams, players, schedule: makeSchedule(teams.length, length),
       stats: {}, tp: keep && S ? S.tp : 10, recent: [], news: [], done: false, champion: null,
       allStar: { day: length >= 18 ? Math.floor(length / 2) : -1, done: false, result: null },
