@@ -1244,3 +1244,14 @@ test('영구 결번: 우리 구단에서 3시즌 이상 뛴 우리 선수만, �
   assert.ok(!nums.includes(c.name) && h.hall.some(x => x.name === c.name && !x.number), '다른 팀 선수는 결번 없이 헌액만');
   assert.ok(h.numbers.every(x => x.mine) && new Set(h.numbers.map(x => x.number)).size === h.numbers.length, '우리 팀만, 번호 중복 없음');
 });
+
+test('모든 선수는 20세부터: 어떤 로스터·FA·스카우트·드래프트 목록에도 20세 미만이 없음', () => {
+  for (const lg of ['KBO', 'NPB', 'MLB']) {
+    const svc = createService(11); svc.dispatch('POST', '/api/season/new', { league: lg, length: 12, team: null });
+    svc.state.teams.forEach(t => t.roster.forEach(p => assert.ok(p.age >= 20, `${lg} ${t.name} ${p.name} ${p.age}세`)));
+  }
+  const svc = createService(11);
+  [{}, { all: true }, { age: 'u24', sort: 'age' }].forEach(b => svc.dispatch('POST', '/api/scout/search', { limit: 60, ...b }).payload.results.forEach(r => assert.ok(r.age >= 20, r.name + ' ' + r.age)));
+  const found = (svc.dispatch('POST', '/api/scouts/hire', { kind: 'special' }), svc.dispatch('POST', '/api/scout/search', { limit: 20 }).payload.results);
+  found.forEach(r => assert.ok(r.age >= 20));
+});
