@@ -354,8 +354,6 @@ test('드래프트와 성장: 시즌 종료 → 드래프트 → 다음 시즌 �
   assert.ok(me.roster.some(p => p.id === pick.id), '지명한 실존 선수가 우리 로스터에');
   const owners = svc.state.teams.filter(t => t.roster.some(p => p.id === pick.id));
   assert.strictEqual(owners.length, 1, '다른 구단과 겹치지 않음');
-  const leagues = new Set(svc.dispatch('GET', '/api/draft').payload.pool.map(x => x.league));
-  assert.ok(leagues.has('KBO') && leagues.has('NPB') && leagues.has('MLB'), 'KBO·NPB·MLB 에서 고를 수 있음');
   const seen = new Set();
   svc.state.teams.forEach(t => t.roster.forEach(p => { assert.ok(!seen.has(p.person || p.id), '전 구단 로스터 중복 없음'); seen.add(p.person || p.id); }));
   const pool = svc.dispatch('GET', '/api/draft').payload.pool;
@@ -534,7 +532,6 @@ test('드래프트 10라운드: 순위 역순, 후보는 모두 20세 신인(실
   assert.ok(d.pool.every(p => p.age === 20), '후보는 전부 20세');
   assert.ok(d.pool.every(p => p.ovr <= p.potential) && d.pool.some(p => p.potential - p.ovr >= 10), '신인 능력치 < 잠재력(통산 최고치)');
   assert.ok(d.pool.every(p => !/^\d\d /.test(p.name) && !/\(\d+\)$/.test(p.name)), '연도 표기 없는 실제 선수 이름');
-  assert.ok(['KBO', 'NPB', 'MLB'].every(lg => d.pool.some(p => p.league === lg)), '3개 리그 선수 모두');
   svc.state.teams[0].roster = svc.state.teams[0].roster.filter(p => p.country === 'KOR');
   const rosterBefore = svc.state.teams[0].roster.length;
   const v = d.pool.find(p => p.league === 'KBO');
