@@ -156,6 +156,7 @@ function createService(seed) {
       const cap = [...myTeam().roster].sort((a, b) => b.ovr - a.ovr)[0];
       if (cap) voice(cap, `${myTeam().name}의 새 시즌이네요. 주장으로서 팀을 잘 이끌어 보겠습니다!`, 'happy');
     }
+    teams.forEach(t => { if (!t.user && foreignCount(t) > FOREIGN_MAX) { trimForeign(t); refillRoster(t); } });          // AI 구단 외국인 4명 한도
     teams.forEach(t => updateDailyCondition(t.roster, rng));
     dirty = true;
   }
@@ -1248,6 +1249,13 @@ function createService(seed) {
   }
   // ── 명예의 전당 · 영구 결번 ──
   // 헌액: 은퇴 선수 중 최고 능력치(잠재력=지금까지의 최고치)가 85 이상. 영구 결번: 우리 팀에서 은퇴한 선수 중 최고 85 이상이거나 12시즌 이상 뛴 80 이상
+  // ── 외국인 선수 제한: KBO·NPB 구단은 외국인(자국 국적이 아닌 선수) 최대 4명 (MLB 는 제한 없음). 영입·드래프트·트레이드로 4명을 넘길 수 없음 ──
+  const FOREIGN_MAX = 4;
+  const homeCountry = lg => ({ KBO: 'KOR', NPB: 'JPN' }[lg] || null);
+  const isForeignFor = (p, lg) => { const h = homeCountry(lg); if (!h) return false; const c = p.country; return c ? c !== h : (lg === 'KBO' && p.league === 'KBO'); };
+  const foreignCount = t => t.roster.filter(p => isForeignFor(p, t.league)).length;
+  const foreignBlocked = (t, p) => isForeignFor(p, t.league) && foreignCount(t) >= FOREIGN_MAX;
+  const FOREIGN_MSG = t => `외국인 선수는 한 구단에 최대 ${FOREIGN_MAX}명입니다 (현재 ${foreignCount(t)}명). 외국인 선수를 방출하거나 트레이드한 뒤에 영입하세요.`;
   const jerseyNo = (p, taken) => { let h = 7; for (const c of String(p.id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; let n = 1 + h % 99; while (taken.has(n)) n = n % 99 + 1; return n; };
   function hallCheck(t, p, years) {
     const peak = Math.max(p.potential || 0, p.ovr);
@@ -1283,7 +1291,7 @@ function createService(seed) {
       let n = need(pit);
       if (n <= 0) return;
       const pool = DB.filter(p => p.isPitcher === pit && !owned.has(bpk(p)) && !owned.has(p.id) && p.last >= LEAGUES[p.league].last - 1 && p.birthYear).sort((a, b) => b.ovr - a.ovr);
-      for (const p of pool) { if (n <= 0) break; if (p.league !== t.league) continue; owned.add(bpk(p)); initAge(p); p.age++; t.roster.push(p); S.players[p.id] = p; n--; }       // 이미 한 살 먹은 다른 선수들과 맞춤
+      for (const p of pool) { if (n <= 0) break; if (p.league !== t.league || foreignBlocked(t, p)) continue; owned.add(bpk(p)); initAge(p); p.age++; t.roster.push(p); S.players[p.id] = p; n--; }       // 이미 한 살 먹은 다른 선수들과 맞춤
     });
   }
   function retireSeason() {
@@ -1476,7 +1484,13 @@ function createService(seed) {
       if (drop === prev) seen.set(k, { t, p });
       drop.t.roster = drop.t.roster.filter(x => x !== drop.p); delete S.players[drop.p.id];
     }));
-    S.teams.forEach(t => { if (!t.user) { refillRoster(t); manageFarm(t); } });
+    S.teams.forEach(t => { if (!t.user) { trimForeign(t); refillRoster(t); manageFarm(t); } });
+  }
+  function trimForeign(t) {                      // AI 구단: 외국인이 4명을 넘으면 능력치가 낮은 외국인부터 내보냄 (빈자리는 국내 선수로 채움)
+    while (foreignCount(t) > FOREIGN_MAX) {
+      const worst = t.roster.filter(p => isForeignFor(p, t.league)).sort((a, b) => a.ovr - b.ovr)[0];
+      t.roster = t.roster.filter(x => x !== worst); delete S.players[worst.id];
+    }
   }
 
   function ageAndDevelop() {
@@ -1520,6 +1534,8 @@ function createService(seed) {
     const theirAfter = t.roster.filter(p => !get.includes(p)).concat(give);
     let verdict, message;
     if (!rosterOk(myAfter)) { verdict = 'invalid'; message = `거래 후 우리 팀이 야수 9명·투수 5명·최대 ${ROSTER_MAX}명 조건을 못 맞춥니다.`; }
+    else if (foreignCount({ roster: myAfter, league: me.league }) > Math.max(FOREIGN_MAX, foreignCount(me))) { verdict = 'invalid'; message = `거래 후 우리 팀 외국인 선수가 ${FOREIGN_MAX}명을 넘습니다. 외국인 선수는 한 구단에 최대 ${FOREIGN_MAX}명입니다.`; }
+    else if (foreignCount({ roster: theirAfter, league: t.league }) > Math.max(FOREIGN_MAX, foreignCount(t))) { verdict = 'invalid'; message = `${t.name}: 저희 구단은 외국인 선수 ${FOREIGN_MAX}명이 한도라 그 거래는 어렵습니다.`; }
     else if (!rosterOk(theirAfter)) { verdict = 'invalid'; message = `${t.name}: 그러면 저희 선수단 구성이 안 됩니다 (야수 9명·투수 5명 필요).`; }
     else if (gv >= tv * 1.05) { verdict = 'accept'; message = `${t.name}: 좋습니다. 그 조건이면 거래하죠.`; }
     else if (gv >= tv * 0.85) { verdict = 'close'; message = `${t.name}: 조금만 더 얹어 주시면 생각해 보겠습니다. (가치 ${gv.toFixed(1)} vs ${tv.toFixed(1)})`; }
@@ -1728,8 +1744,9 @@ function createService(seed) {
     while (D.pick < total && D.order[D.pick % D.order.length] !== 0 && D.pool.length) {
       const tid = D.order[D.pick % D.order.length], lg = team(tid).league;
       const rank = rows => rows.map((r, i) => [rowValue(r), i]).sort((a, b) => b[0] - a[0])[0];
-      const same = D.pool.map((r, i) => [r, i]).filter(([r]) => r[3] === lg);        // AI 구단은 자기 리그 선수를 우선 지명
-      const best = same.length ? same[rank(same.map(x => x[0]))[1]][1] : rank(D.pool)[1];
+      const T = team(tid), okRows = D.pool.map((r, i) => [r, i]).filter(([r]) => !foreignBlocked(T, DB_BY_ID.get(r[8] || r[0]) || {}));      // 외국인 4명이 찬 구단은 외국인 제외
+      const same = okRows.filter(([r]) => r[3] === lg);        // AI 구단은 자기 리그 선수를 우선 지명
+      const best = same.length ? same[rank(same.map(x => x[0]))[1]][1] : okRows.length ? okRows[rank(okRows.map(x => x[0]))[1]][1] : rank(D.pool)[1];
       takeProspect(tid, best);
     }
     dirty = true;
@@ -1746,9 +1763,11 @@ function createService(seed) {
       return [200, { picked: '포기', draft: draftView() }];
     }
     if (myTeam().roster.length >= ROSTER_MAX) return [409, { error: `로스터가 가득 찼습니다 (${ROSTER_MAX}명). 훈련 탭에서 선수를 방출하세요.` }];
+    const blockedRow = r => foreignBlocked(myTeam(), DB_BY_ID.get(r[8] || r[0]) || {});
     let idx = D.pool.findIndex(r => r[0] === body.id);
-    if (body.auto) idx = D.pool.map((r, i) => [rowValue(r), i]).sort((a, b) => b[0] - a[0])[0][1];
+    if (body.auto) { const ok = D.pool.map((r, i) => [rowValue(r), i, r]).filter(x => !blockedRow(x[2])).sort((a, b) => b[0] - a[0])[0]; idx = ok ? ok[1] : -1; }
     if (idx < 0) return [404, { error: '이미 지명됐거나 없는 선수입니다.' }];
+    if (blockedRow(D.pool[idx])) return [409, { error: FOREIGN_MSG(myTeam()) }];
     const p = takeProspect(0, idx);
     joinMyTeam(p); p.morale = 70;
     voice(p, say(0, '지명해 주셔서 감사합니다! 꼭 1군에서 뵙겠습니다.', `${S.year + 1} 시즌, 기대에 부응하겠습니다!`), 'happy');
@@ -1836,12 +1855,13 @@ function createService(seed) {
     res.length = 0; res.push(...uniq);
     const total = res.length + foundList.length;
     const row = (p, scouted) => { const ask = p.salary && ownerOf(p.id) ? p.salary : salaryFor(p); return {
-      id: p.id, name: p.name, pos: p.pos, league: p.league, ovr: p.ovr, potential: p.potential, age: ageFor(p), level: levelOf(p),
+      id: p.id, name: p.name, pos: p.pos, league: p.league, country: p.country, foreign: isForeignFor(p, myTeam().league), ovr: p.ovr, potential: p.potential, age: ageFor(p), level: levelOf(p),
       team: p.team, first: p.first, last: p.last, owner: ownerOf(p.id), country: p.country, scouted: !!scouted,
       salary: ask, bonus: bonusFor(ask), years: yearsFor(p), cost: bonusFor(ask),
       sub: p.sub || null, ownerMine: ownerOf(p.id) === myTeam().name, stat: (p.isPitcher ? pitRow(p) : batRow(p)) || null, season: statLine(p) }; };
     return [200, {
       total, funds: S.funds, fundsText: money(S.funds), rosterSize: myTeam().roster.length, rosterMax: ROSTER_MAX, all,
+      foreignCount: foreignCount(myTeam()), foreignMax: homeCountry(myTeam().league) ? FOREIGN_MAX : null,
       results: foundList.map(p => row(p, true)).concat(res.slice(0, Math.min(60, Number(body.limit) || 40)).map(p => row(p, false))),
     }];
   }
@@ -1852,6 +1872,7 @@ function createService(seed) {
     const owner = ownerOf(base.id);
     if (owner === myTeam().name) return [409, { error: `${base.name} 선수는 이미 우리 팀입니다.` }];
     if (owner) return [409, { error: `${base.name} 선수는 ${owner} 소속이라 데려올 수 없습니다.` }];
+    if (foreignBlocked(myTeam(), base)) return [409, { error: FOREIGN_MSG(myTeam()) }];
     const ask = salaryFor(base), bonus = bonusFor(ask);
     if (S.funds < bonus) return [409, { error: `구단 자금이 모자랍니다 (영입금액 ${money(bonus)} 필요, 보유 ${money(S.funds)}).` }];
     if (myTeam().roster.length >= ROSTER_MAX) return [409, { error: `로스터가 가득 찼습니다 (${ROSTER_MAX}명). 라인업 관리에서 선수를 방출하세요.` }];

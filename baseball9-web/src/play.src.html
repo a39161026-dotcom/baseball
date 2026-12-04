@@ -1666,12 +1666,12 @@
   }
   function renderFa() {
     const r = api('POST', '/api/scout/search', { q: $('scoutQ').value, league: $('scoutLeague').value, pos: $('scoutPos').value, age: $('scoutAge').value, sort: $('scoutSort').value, all: $('scoutAll').checked, limit: 60 });
-    $('scoutTitle').textContent = `🤝 FA 마켓 · 구단자금 ${r.fundsText} · 로스터 ${r.rosterSize}/${r.rosterMax}`;
+    $('scoutTitle').textContent = `🤝 FA 마켓 · 구단자금 ${r.fundsText} · 로스터 ${r.rosterSize}/${r.rosterMax}${r.foreignMax ? ` · 외국인 ${r.foreignCount}/${r.foreignMax}` : ''}`;
     $('scoutCount').textContent = r.total ? `${r.total.toLocaleString()}명 중 능력치 순 상위 ${r.results.length}명` : '조건에 맞는 선수가 없습니다.';
     if (!faSel || !r.results.find(x => x.id === faSel)) faSel = r.results.length ? r.results[0].id : null;
     $('faTable').innerHTML = '<tr><th>원소속</th><th>선수이름</th><th>레벨</th><th>영입금액</th></tr>' + r.results.map(p =>
       `<tr data-id="${esc(p.id)}" class="${p.scouted ? 'scouted' : ''} ${faSel === p.id ? 'sel' : ''}"><td>${esc((p.team || '').replace(/(타이거즈|라이온즈|트윈스|베어스|위즈|랜더스|자이언츠|이글스|다이노스|히어로즈)$/, '') || '-')}</td>` +
-      `<td class="n">${esc(p.name)}${lgTag(p.league)} <span class="muted">${esc(p.pos)}</span></td><td>${p.level}</td><td>${money(p.bonus)}</td></tr>`).join('');
+      `<td class="n">${esc(p.name)}${lgTag(p.league)} <span class="muted">${esc(p.pos)}${p.foreign ? ' · 외국인' : ''}</span></td><td>${p.level}</td><td>${money(p.bonus)}</td></tr>`).join('');
     $('faTable').querySelectorAll('tr[data-id]').forEach(tr => { tr.onclick = () => { faSel = tr.dataset.id; renderFa(); }; });
     const p = r.results.find(x => x.id === faSel);
     if (!p) { $('faCard').innerHTML = '<div class="hint" style="color:var(--muted);text-align:center;padding-top:60px">리스트에서 선수를 클릭해 주십시오.</div>'; return; }

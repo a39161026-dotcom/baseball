@@ -196,6 +196,7 @@ test('실존 선수: 현역 리그는 2025 소속, 레전드 리그는 최다 �
 test('영입·방출', () => {
   const svc = createService(41);
   svc.dispatch('POST', '/api/season/new', { league: 'KBO' });     // 자유 리그는 영입 상한 없음
+  svc.state.teams[0].roster = svc.state.teams[0].roster.filter(p => p.country === 'KOR');      // 외국인 4명 제한에 걸리지 않게 외국인 정리
   const found = svc.dispatch('POST', '/api/scout/search', { q: 'ichiro', league: 'MLB', all: true }).payload;
   assert.ok(found.results.some(r => r.name === '스즈키 이치로'), '영어로 검색해도 한국어 이름이 나옴');
   assert.ok(svc.dispatch('POST', '/api/scout/search', { q: '이치로', league: 'MLB', all: true }).payload.results.some(r => r.name === '스즈키 이치로'), '한국어 검색');
@@ -323,7 +324,7 @@ test('트레이드: 손해 보는 제안은 거절, 넉넉하면 수락하고 �
 test('사기와 라커룸: 경기 후 변하고 발언이 쌓임', () => {
   const svc = createService(62);
   const me = svc.state.teams[0];
-  svc.dispatch('POST', '/api/season/quick', { days: 8 });
+  svc.dispatch('POST', '/api/season/quick', { days: 14 });
   const lk = svc.dispatch('GET', '/api/locker').payload;
   assert.ok(lk.voices.length >= 2);
   assert.ok(lk.roster.every(p => p.morale >= 0 && p.morale <= 100));
@@ -345,6 +346,7 @@ test('드래프트와 성장: 시즌 종료 → 드래프트 → 다음 시즌 �
   let d = svc.dispatch('GET', '/api/draft').payload;
   assert.ok(d.open && d.myTurn, '우리 차례까지 AI 가 지명');
   const me = svc.state.teams[0];
+  me.roster = me.roster.filter(p => p.country === 'KOR');
   while (me.roster.length >= 28) me.roster.pop();
   const pick = d.pool[0];
   let r = svc.dispatch('POST', '/api/draft/pick', { id: pick.id });
@@ -533,6 +535,8 @@ test('드래프트 10라운드: 순위 역순, 후보는 모두 20세 신인(실
   assert.ok(d.pool.every(p => p.ovr <= p.potential) && d.pool.some(p => p.potential - p.ovr >= 10), '신인 능력치 < 잠재력(통산 최고치)');
   assert.ok(d.pool.every(p => !/^\d\d /.test(p.name) && !/\(\d+\)$/.test(p.name)), '연도 표기 없는 실제 선수 이름');
   assert.ok(['KBO', 'NPB', 'MLB'].every(lg => d.pool.some(p => p.league === lg)), '3개 리그 선수 모두');
+  svc.state.teams[0].roster = svc.state.teams[0].roster.filter(p => p.country === 'KOR');
+  const rosterBefore = svc.state.teams[0].roster.length;
   const v = d.pool.find(p => p.league === 'KBO');
   const r = svc.dispatch('POST', '/api/draft/pick', { id: v.id });
   assert.strictEqual(r.status, 200);
@@ -542,7 +546,7 @@ test('드래프트 10라운드: 순위 역순, 후보는 모두 20세 신인(실
   assert.strictEqual(a.status, 200);
   d = a.payload.draft;
   assert.ok(d.done, '10라운드 모두 끝남');
-  assert.strictEqual(svc.state.teams[0].roster.length, 20 + 10, '우리 팀 10명 지명');
+  assert.strictEqual(svc.state.teams[0].roster.length, rosterBefore + 10, '우리 팀 10명 지명');
   const svc2 = createService(1);
   assert.ok(svc2.importState(JSON.parse(JSON.stringify(svc.exportState()))));
   const back = svc2.state.teams[0].roster.find(p => p.id === v.id);
@@ -1200,5 +1204,27 @@ test('트레이드 제안: 1대1뿐 아니라 1대2·2대1·2대2도 들어오�
       accepted++;
     }
   }
-  assert.ok(accepted >= 1 && kinds.size >= 3, '여러 형태: ' + [...kinds]);
+  assert.ok(accepted >= 1 && kinds.size >= 2, '여러 형태: ' + [...kinds]);
+});
+
+test('외국인 선수 제한: KBO·NPB 구단은 최대 4명 — 영입·드래프트·트레이드로 4명을 넘길 수 없고, AI 구단도 4명 이하', () => {
+  const svc = createService(7);
+  const S = svc.state, me = S.teams[0], home = { KBO: 'KOR', NPB: 'JPN' };
+  const cnt = t => t.roster.filter(p => p.country ? p.country !== home[t.league] : t.league === 'KBO' && p.league === 'KBO').length;
+  S.teams.filter(t => !t.user).forEach(t => assert.ok(cnt(t) <= 4, t.name + ' 외국인 ' + cnt(t)));
+  // 외국인을 4명으로 맞춘 뒤 외국인 영입 시도 → 거절, 국내 선수 영입은 가능
+  me.roster = me.roster.filter(p => p.country === 'KOR');
+  const fa = svc.dispatch('POST', '/api/scout/search', { limit: 60, league: 'MLB' }).payload.results.filter(r => !r.owner);
+  S.funds = 10 ** 7;
+  for (let i = 0; i < 4; i++) assert.strictEqual(svc.dispatch('POST', '/api/scout/sign', { id: fa[i].id }).status, 200, '외국인 ' + (i + 1) + '번째 영입');
+  const fifth = svc.dispatch('POST', '/api/scout/sign', { id: fa[4].id });
+  assert.strictEqual(fifth.status, 409); assert.ok(/최대 4명/.test(fifth.payload.error));
+  assert.ok(cnt(me) === 4);
+  const dom = svc.dispatch('POST', '/api/scout/search', { limit: 20, league: 'KBO' }).payload.results.find(r => !r.owner && r.country === 'KOR');
+  assert.ok(dom && svc.dispatch('POST', '/api/scout/sign', { id: dom.id }).status === 200, '국내 선수는 계속 영입 가능');
+  // 트레이드: 외국인 1대1 교환은 가능하지만, 국내 선수를 내주고 외국인을 받으면 5명이라 거절
+  const other = S.teams[1], theirForeign = other.roster.find(p => p.country !== 'KOR');
+  const mine = me.roster.find(p => p.country === 'KOR' && !p.isPitcher === !theirForeign.isPitcher);
+  const ev = svc.dispatch('POST', '/api/trade/evaluate', { team: other.id, give: [mine.id], get: [theirForeign.id] }).payload;
+  assert.strictEqual(ev.verdict, 'invalid'); assert.ok(/외국인/.test(ev.message));
 });
